@@ -1,0 +1,627 @@
+<!-- ============ COVER ============ -->
+<section class="cover">
+  <div class="hero">
+    <div style="font-size:11pt; letter-spacing:3px; color:#bbb; margin-bottom:6mm">USER GUIDE · VERSION 1.0</div>
+    <h1>RENDER<span>+</span></h1>
+    <p style="font-size:14pt; color:#ddd; max-width:150mm">Fast local rendering for Nuke. A render is split into pieces (chunks) that several Nuke processes render at once. After the render RENDER+ checks every frame on disk.</p>
+    <div style="margin-top:8mm"><img src="shots/03_rendering_workers.png" style="width:100%; border-radius:6px; border:1px solid #000"></div>
+  </div>
+  <div>
+    <h3 style="margin-top:0">Contents</h3>
+    <div class="toc">
+      <div><b>1</b>How RENDER+ works</div>
+      <div><b>2</b>Installing and starting from Nuke</div>
+      <div><b>3</b>Map of the window</div>
+      <div><b>4</b>Render cards and the control row</div>
+      <div><b>5</b>Tiles and the frame map</div>
+      <div><b>6</b>The Output panel: preview and frames</div>
+      <div><b>7</b>The Chunks and Details panels</div>
+      <div><b>8</b>The Workers and Log panels</div>
+      <div><b>9</b>The System panel</div>
+<div><b>10</b>The Job and Settings tabs</div>
+      <div><b>11</b>How to set up a render</div>
+      <div><b>12</b>Test this script</div>
+      <div><b>13</b>Watching RAM and VRAM</div>
+      <div><b>14</b>Checks, sounds, crashes, data</div>
+      <div><b>15</b>Mouse and keys: cheat sheet</div>
+      <div><b>16</b>When something does not work</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 1 HOW IT WORKS ============ -->
+<section class="page" style="font-size:9.6pt">
+<h2>1  How RENDER+ works</h2>
+<p>A normal Nuke render runs in one process that computes the whole script frame by frame. One Nuke rarely uses all 32 threads of the CPU, though. So RENDER+ starts <b>several Nuke processes side by side</b>. Each <b>opens the script only once</b> and then gets pieces of work, called <b>chunks</b>: for example 10 frames in a row.</p>
+
+<svg viewBox="0 0 760 300" width="100%">
+  <defs><marker id="ar" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#888"/></marker></defs>
+  <rect x="10" y="110" width="120" height="80" rx="8" fill="#282828"/>
+  <text x="70" y="143" fill="#fff" font-size="15" font-weight="700" text-anchor="middle">Nuke</text>
+  <text x="70" y="163" fill="#bbb" font-size="11" text-anchor="middle">selected Writes</text>
+  <text x="70" y="178" fill="#f7931e" font-size="11" text-anchor="middle">Ctrl+Alt+R</text>
+  <line x1="130" y1="150" x2="178" y2="150" stroke="#888" stroke-width="2" marker-end="url(#ar)"/>
+  <rect x="180" y="80" width="150" height="140" rx="8" fill="#f7931e"/>
+  <text x="255" y="118" fill="#111" font-size="16" font-weight="700" text-anchor="middle">RENDER+</text>
+  <text x="255" y="140" fill="#111" font-size="11" text-anchor="middle">script snapshot</text>
+  <text x="255" y="156" fill="#111" font-size="11" text-anchor="middle">splits the frames</text>
+  <text x="255" y="172" fill="#111" font-size="11" text-anchor="middle">into chunks</text>
+  <text x="255" y="196" fill="#111" font-size="11" text-anchor="middle">watches RAM and VRAM</text>
+  <g font-size="11">
+    <g transform="translate(380,20)"><rect width="170" height="34" rx="5" fill="#3b3b3b"/><rect x="60" y="7" width="40" height="20" rx="3" fill="#7fae58"/><rect x="104" y="7" width="40" height="20" rx="3" fill="#f7931e"/><text x="10" y="22" fill="#fff">W01</text></g>
+    <g transform="translate(380,62)"><rect width="170" height="34" rx="5" fill="#3b3b3b"/><rect x="60" y="7" width="40" height="20" rx="3" fill="#7fae58"/><rect x="104" y="7" width="40" height="20" rx="3" fill="#f7931e"/><text x="10" y="22" fill="#fff">W02</text></g>
+    <g transform="translate(380,104)"><rect width="170" height="34" rx="5" fill="#3b3b3b"/><rect x="60" y="7" width="40" height="20" rx="3" fill="#7fae58"/><rect x="104" y="7" width="40" height="20" rx="3" fill="#f7931e"/><text x="10" y="22" fill="#fff">W03</text></g>
+    <g transform="translate(380,146)"><rect width="170" height="34" rx="5" fill="#3b3b3b"/><rect x="60" y="7" width="40" height="20" rx="3" fill="#7fae58"/><rect x="104" y="7" width="40" height="20" rx="3" fill="#f7931e"/><text x="10" y="22" fill="#fff">W04</text></g>
+    <text x="465" y="205" fill="#666" text-anchor="middle">… up to W08 (Processes)</text>
+    <text x="465" y="225" fill="#666" text-anchor="middle">each with Threads and Cache</text>
+  </g>
+  <g stroke="#888" stroke-width="1.6" marker-end="url(#ar)"><line x1="330" y1="130" x2="378" y2="37"/><line x1="330" y1="140" x2="378" y2="79"/><line x1="330" y1="155" x2="378" y2="121"/><line x1="330" y1="165" x2="378" y2="163"/></g>
+  <line x1="552" y1="110" x2="598" y2="110" stroke="#888" stroke-width="2" marker-end="url(#ar)"/>
+  <rect x="600" y="60" width="150" height="100" rx="8" fill="#fff" stroke="#7fae58" stroke-width="2"/>
+  <text x="675" y="88" font-size="14" font-weight="700" text-anchor="middle">Disk</text>
+  <text x="675" y="108" font-size="11" text-anchor="middle" fill="#444">frames are written,</text>
+  <text x="675" y="124" font-size="11" text-anchor="middle" fill="#444">nothing reads them yet</text>
+  <text x="675" y="146" font-size="11" text-anchor="middle" fill="#7fae58" font-weight="700">✔ done</text>
+  <rect x="600" y="180" width="150" height="70" rx="8" fill="#fff" stroke="#5aa9e6" stroke-width="2"/>
+  <text x="675" y="205" font-size="12" font-weight="700" text-anchor="middle">After the render</text>
+  <text x="675" y="224" font-size="11" text-anchor="middle" fill="#444">1. Check frames: files</text>
+  <text x="675" y="239" font-size="11" text-anchor="middle" fill="#444">2. Check pixels: NaN, black…</text>
+  <line x1="675" y1="160" x2="675" y2="178" stroke="#888" stroke-width="2" marker-end="url(#ar)"/>
+  <text x="10" y="282" font-size="12" fill="#333">Chunks get smaller towards the end, so all processes finish at about the same time.</text>
+</svg>
+
+<h3>Three numbers that decide the speed</h3>
+<div class="cols3">
+  <div class="card"><h4>Processes</h4>How many Nuke processes run at once (for all renders together). More processes do more work at once, but also take more RAM and VRAM.</div>
+  <div class="card"><h4>Threads</h4>How many CPU threads each process gets (Nuke <code>-m</code>). <b>Processes × Threads</b> should come to about the thread count of the PC (32 here).</div>
+  <div class="card"><h4>Cache</h4>The cache limit of one process in GB (Nuke <code>-c</code>). A process really takes more. How much, System › RAM shows.</div>
+</div>
+<div class="box">The default is <b>8 processes × 4 threads</b>. Heavy comp scripts that one Nuke already fills (Defocus, Denoise) are often faster on <b>4 × 8</b> and take half the RAM. Scripts whose VRAM grows want fewer processes. What is best for your script, <b>Test this script</b> measures (chapter 12).</div>
+
+<h3>Where things are kept</h3>
+<table>
+<tr><th>What</th><th>Where</th></tr>
+<tr><td>Settings</td><td><code>~/.nuke/JKrender/settings/settings.json</code> (every user has their own). Older versions kept them in <code>~/.jkrender</code>; JKrender moves them on its first start.</td></tr>
+<tr><td>Render logs</td><td><code>~/.nuke/JKrender/log/</code>: one folder per render (script snapshot, job, the log of every Nuke process and <code>report.json</code>). Older than 15 days are deleted; the script copies of renders not open are packed (.gz) after an hour.</td></tr>
+<tr><td>Downloaded libraries</td><td><code>~/.nuke/JKrender/lib/</code>: numpy and OpenEXR (the EXR preview) and ffmpeg (movies). A new JKrender version leaves them alone.</td></tr>
+<tr><td>Test results</td><td><code>~/.nuke/JKrender/settings/test_results</code></td></tr>
+<tr><td>Rendered frames</td><td>Where the Write sends them. RENDER+ never deletes them by itself, only with the Delete button.</td></tr>
+</table>
+</section>
+
+<!-- ============ 2 INSTALL ============ -->
+<section class="page tight dense" style="font-size:8.0pt">
+<h2>2  Installing and starting from Nuke</h2>
+<div class="cols">
+<div>
+<h3>Install (once)</h3>
+<p><span class="ni">1</span>Copy the whole <code>RENDER+</code> folder into <code>%USERPROFILE%\.nuke\</code>. The folder may come with another name (a zip from GitHub gives <code>RENDER+-main</code>): always rename it to <code>RENDER+</code>.</p>
+<p><span class="ni">2</span>Add this line to <code>~/.nuke/init.py</code> (create the file if it is not there):</p>
+<p><code>nuke.pluginAddPath("./RENDER+")</code></p>
+<p><span class="ni">3</span>Restart Nuke. On the first start RENDER+ asks, in one question, whether to download what Nuke does not ship:</p>
+<table class="small">
+<tr><th>What</th><th>Size</th><th>For</th></tr>
+<tr><td>numpy and OpenEXR</td><td>about 15 MB</td><td>the EXR preview and the pixel check</td></tr>
+<tr><td>ffmpeg and ffprobe</td><td>about 77 MB</td><td>checking and playing movies (MOV, MP4, MXF)</td></tr>
+</table>
+<p>They download in the background into <code>RENDER+/lib</code>; Nuke can be used meanwhile. ffmpeg is the LGPL build from <code>github.com/BtbN/FFmpeg-Builds</code>, checked against the release's SHA-256 list. It is offered only when the PC has none yet: an ffmpeg on PATH or from WinGet is used first.</p>
+<p><b>If you decline</b>, rendering still works, just without the EXR preview or without checking and playing movies. It asks again once you delete <code>lib/DECLINED</code> (numpy, OpenEXR) or <code>lib/DECLINED_FFMPEG</code> (ffmpeg) and restart Nuke. When a download fails, Nuke says why and how to install it by hand (<code>winget install ffmpeg</code>).</p>
+<p class="small dim">Nuke 16 and later run the window in Nuke's own Python. Nuke 13–15 ship PySide2: install Python 3.10 or later with <code>pip install PySide6 psutil</code> and JKrender finds it (or set <code>JKRENDER_PYTHON</code>). Windows, macOS and Linux. On macOS the Mac stays awake and out of App Nap while it renders.</p>
+<p class="small dim"><b>A new version:</b> RENDER+ offers it when it opens (What's new, Update, Later) or with Settings › <span class="btn">Check for updates</span>; the <code>lib</code>, <code>log</code> and <code>settings</code> folders stay. Then restart Nuke.</p>
+</div>
+<div>
+<h3>The RENDER+ menu in Nuke</h3>
+<table>
+<tr><th>Item</th><th>What it does</th></tr>
+<tr><td>Render Selected Write(s)<br><span class="kbd">Ctrl+Alt+R</span></td><td>Sends the selected Writes (or Groups with Writes) to RENDER+. Every Write gets its own card. If the window is not open yet, it opens.</td></tr>
+<tr><td>Open Renders Folder</td><td>Opens the folder with the render logs.</td></tr>
+</table>
+<p class="small">If the script is not saved, it asks <i>Save it and render?</i>: the saved version is rendered. A Write whose path has no frame number (<code>sh010.exr</code> instead of <code>sh010.####.exr</code>) is refused: every frame would overwrite one file. Scripts of Nuke Non-commercial and Indie (<code>.nknc</code>, <code>.nkind</code>) render in the same mode.</p>
+</div>
+</div>
+
+<h3>What happens when you send it</h3>
+<svg viewBox="0 0 760 110" width="100%">
+  <g font-size="11.5">
+    <rect x="0" y="20" width="170" height="70" rx="8" fill="#282828"/><text x="85" y="50" fill="#fff" text-anchor="middle" font-weight="700">A snapshot is saved</text><text x="85" y="68" fill="#bbb" text-anchor="middle">a copy of the script now</text>
+    <rect x="195" y="20" width="170" height="70" rx="8" fill="#282828"/><text x="280" y="50" fill="#fff" text-anchor="middle" font-weight="700">A card in RENDER+</text><text x="280" y="68" fill="#bbb" text-anchor="middle">state Ready, waiting</text>
+    <rect x="390" y="20" width="170" height="70" rx="8" fill="#f7931e"/><text x="475" y="50" fill="#111" text-anchor="middle" font-weight="700">You click Render</text><text x="475" y="68" fill="#111" text-anchor="middle">question about Nuke's cache</text>
+    <rect x="585" y="20" width="170" height="70" rx="8" fill="#7fae58"/><text x="670" y="50" fill="#111" text-anchor="middle" font-weight="700">The render runs</text><text x="670" y="68" fill="#111" text-anchor="middle">you keep working in Nuke</text>
+    <g fill="#999"><path d="M172,55 l18,0 l-6,-5 m6,5 l-6,5" stroke="#999" stroke-width="2" fill="none"/><path d="M367,55 l18,0 l-6,-5 m6,5 l-6,5" stroke="#999" stroke-width="2" fill="none"/><path d="M562,55 l18,0 l-6,-5 m6,5 l-6,5" stroke="#999" stroke-width="2" fill="none"/></g>
+  </g>
+</svg>
+<div class="box b"><b>Snapshot:</b> the script is rendered as it was when you sent it. You can keep working and saving in Nuke straight away; the running render is not affected. To render a changed script, send it from Nuke again: the newer send replaces the old card.</div>
+<div class="box"><b>Cache question:</b> when a Nuke is open, Render asks whether to clear its buffers, playback cache and Blink cache, so the render has more memory. The default answer is <b>No</b>, and the render starts either way; Settings › <i>Clear Nuke cache without asking</i> clears it without asking. The disk cache is not touched.</div>
+</section>
+
+<!-- ============ 3 MAP ============ -->
+<section class="page">
+<h2>3  Map of the window</h2>
+<p>At the top are the render cards and the control row, under them the numbers and the frame map. The rest is three panels: <b>Output / Chunks / Details</b> on the left, <b>Workers / Log</b> top right and <b>System / Job / Settings / Manuals / Donation / Author</b> bottom right. The borders between the panels can be dragged.</p>
+<div class="shot" id="map">
+  <img src="shots/03_rendering_workers.png">
+  <div class="n" style="left:12.4%;top:2.4%">1</div>
+  <div class="n" style="left:87.3%;top:1.6%">2</div>
+  <div class="n" style="left:8.6%;top:9.8%">3</div>
+  <div class="n" style="left:34.2%;top:9.8%">4</div>
+  <div class="n" style="left:11.6%;top:14.2%">5</div>
+  <div class="n" style="left:0.8%;top:19.1%">6</div>
+  <div class="n" style="left:3.0%;top:30.0%">7</div>
+  <div class="n" style="left:24.0%;top:56.3%">8</div>
+  <div class="n" style="left:45.0%;top:24.2%">9</div>
+  <div class="n" style="left:45.0%;top:59.8%">10</div>
+</div>
+<div class="legend">
+  <div><span class="ni">1</span>Render cards: one Write (render) per card. A click picks it.</div>
+  <div><span class="ni">2</span>When all renders should be done.</div>
+  <div><span class="ni">3</span>Render, Pause, Stop for the picked render.</div>
+  <div><span class="ni">4</span>Slate, Framerange, Processes, Threads, Cache and Chunk of this render (to read).</div>
+  <div><span class="ni">5</span>Tiles with numbers: frames, time, speed, processes, checks.</div>
+  <div><span class="ni">6</span>The frame map by chunks. A click on a frame shows it.</div>
+  <div><span class="ni">7</span>Output: preview of a frame with playback.</div>
+  <div><span class="ni">8</span>Output: filter, checks, folder, delete and the list of frames.</div>
+  <div><span class="ni">9</span>Workers: a timeline of every Nuke process.</div>
+<div><span class="ni">10</span>System: the PC load and the process table. Beside it the Job, Settings, Manuals, Donation and Author tabs.</div>
+</div>
+</section>
+
+<!-- ============ 4 CARDS ============ -->
+<section class="page tight" style="font-size:9.1pt">
+<h2>4  Render cards and the control row</h2>
+<h3>A render card</h3>
+<p>Each Write you send is one card: number, script name, the file the Write renders (<i>sh010_comp_v003.####.png</i>; the tooltip has the Write node and the whole path), progress bar and state (Ready, Waiting, Rendering, Paused, Checking output, afterRender hooks, Done, Failed, Stopped). <b>Click</b> selects the card and the whole window then shows this render. <b>Shift+click</b> selects more cards; Render, Pause and Stop then apply to all, Render again to finished ones too (it asks once for all). The cross <b>×</b> closes the render, the frames on disk stay. <b>Red card</b>: the render has an error (it failed, Nuke did not render a frame, broken frames, a Nuke error, a render hook that failed), even while rendering; the card's tooltip says what. <b>A crashed Nuke process does not turn the card red</b>: the chunk renders again in a fresh Nuke and the card's tooltip says how many times Nuke crashed. A process closed for RAM or VRAM is no error either.</p>
+<p>Renders share one budget of processes. At most as many run side by side as Settings <i>Max renders at once</i> says (default 3); the processes are split between them (8 → 4 + 4 → 3 + 3 + 2). A movie (MOV, MP4…) has a process of its own on top and does not count in Max renders (chapter 6). Card numbers go by place: close a card and the others are numbered from 1 again.</p>
+<h3>The card on the right: ALL RENDERS DONE IN</h3>
+<p>When all renders that run or wait should be done, at the speed the PC renders now. Under it: when they end, how long they have run and how many frames are left. When all are through, the card shows <b>ALL RENDERS TOOK</b>: how long it all took.</p>
+
+<h3>The control row</h3>
+<table>
+<tr><th style="width:34mm">Element</th><th>What it does</th></tr>
+<tr><td><span class="btn p">Render</span></td><td>Starts the picked render (or several picked). Frames already fine on disk are skipped. After Stop the render goes on where it ended (Resume). When the render has frames on disk (finished, stopped, or with frames from before), it asks: <b>Only missing</b> renders only the frames missing or broken on disk (the others are dark green in the map), <b>All frames again</b> renders everything again, <b>Cancel</b> nothing. After Stop of an <i>All frames again</i> run it offers <b>Go on (N left)</b> first: the frames it had not reached are rendered too.</td></tr>
+<tr><td><span class="btn">Pause</span></td><td>Freezes all Nuke processes of the render mid-frame (the CPU is free, the memory stays held). Another click goes on.</td></tr>
+<tr><td><span class="btn">Stop</span></td><td>Stops the render, ends its processes and deletes half-written frames and Nuke's temp files. Finished frames stay.</td></tr>
+<tr><td>Slate</td><td>The slate number: the frame before the Framerange, when the slate is on (Job tab).</td></tr>
+<tr><td>Framerange</td><td>The frames of this render: the range from Nuke, unless you changed it in the Job tab.</td></tr>
+<tr><td>Processes · Threads · Cache · Chunk</td><td>What the render runs with. Changed in the Job tab › Processes and Chunks; the number of processes also while it runs, with a right-click in System.</td></tr>
+<tr><td>Coloured bar</td><td>The result of the render, see below.</td></tr>
+</table>
+<h3>The coloured bar with the result</h3>
+<table>
+<tr><th style="width:34mm">Colour</th><th>What it means</th><th>Example</th></tr>
+<tr><td><span class="sw" style="background:var(--gr)"></span>Green</td><td>Done, all frames are on disk and pass the check.</td><td class="small">Done in 2:06. All 97 frames are on disk and pass the check.</td></tr>
+<tr><td><span class="sw" style="background:var(--ye)"></span>Yellow</td><td>Done, but something is not verified or looks suspicious (frames not checked, suspiciously small; a slate is not reported as small).</td><td class="small">frames not checked · 2 suspiciously small</td></tr>
+<tr><td><span class="sw" style="background:var(--rd)"></span>Red</td><td>An error: the render failed, broken frames, or Check pixels found a problem (NaN, a black frame…).</td><td class="small">2 broken frames · Output: Problems shows them</td></tr>
+<tr><td><span class="sw" style="background:#888"></span>Grey</td><td>In progress: <i>Checking pixels…</i>, waiting for free processes and so on.</td><td class="small">Waiting: 1 render already uses the PC</td></tr>
+</table>
+</section>
+
+<!-- ============ 5 TILES AND MAP ============ -->
+<section class="page tight" style="font-size:9pt">
+<h2>5  Tiles and the frame map</h2>
+<div class="shot"><img src="shots/c_tiles.png"></div>
+<table>
+<tr><th style="width:34mm">Tile</th><th>What it shows</th></tr>
+<tr><td>Frames</td><td>Done / all frames of the render, per cent and how many are rendering now.</td></tr>
+<tr><td>Elapsed</td><td>How long the render has run (without pauses).</td></tr>
+<tr><td>Remaining</td><td>The time left at the current speed.</td></tr>
+<tr><td>Speed</td><td>Frames per second and per minute, all processes together. The best number to compare settings.</td></tr>
+<tr><td>Frame time</td><td>How long one frame takes in one process, and how many frames are rendered at once (× N at once).</td></tr>
+<tr><td>Nuke processes</td><td>How many processes render / how many run, and how many of the places of Processes all renders use. Movies on top as <i>+ N for movies</i>; with only movies open, <i>N for movies</i>.</td></tr>
+<tr><td>Check frames</td><td>The file check: missing, empty, cut-off, unreadable and suspiciously small frames.</td></tr>
+<tr><td>Check pixels</td><td>The pixel check of R, G and B (EXR, PNG, JPEG, TIFF, DPX): black, empty and one-colour frames, frames the same as another, and a frame whose size or bit depth differs from the rest. In EXR also NaN, inf and compression; its other layers (AOVs, utility passes) are not looked at, and frames of those only show <i>no RGB</i>. A movie has one tile, <b>Check video</b>, instead of these two: ok, check it, broken, or checking while its frames are read.</td></tr>
+</table>
+
+<h3>The frame map</h3>
+<div class="shot"><img src="shots/c_map.png"></div>
+<p>Each little box is one frame, grouped by chunks (C01, C02…). A <b>click on a frame</b> opens it in the preview; its tooltip has the state, process, time, checks and the seconds of the Write's beforeFrameRender / afterFrameRender. Colours:</p>
+<p>
+<span class="sw" style="background:#4a4a4a"></span>waiting (queued) &nbsp;
+<span class="sw" style="background:var(--or)"></span>rendering &nbsp;
+<span class="sw" style="background:var(--gr)"></span>done &nbsp;
+<span class="sw" style="background:#556b45"></span>on disk: skipped (Only missing), or after All frames again still the old frame until the new one is written &nbsp;
+<span class="sw" style="background:var(--ye)"></span>suspiciously small &nbsp;
+<span class="sw" style="background:var(--rd)"></span>failed / broken</p>
+<h3>Render again: everything, or only what is missing</h3>
+<div class="cols"><div><div class="shot" style="max-width:80mm"><img src="shots/d3_render_again.png"></div></div>
+<div><p style="margin-top:0">When the render has frames on disk and you click <b>Render again</b>, it asks: <b>Only missing</b> (the default) renders only the frames missing or broken; the others are skipped and <b>dark green</b> in the map. <b>All frames again</b> renders everything again, <b>Cancel</b> nothing. A movie (MOV, MP4) does not ask: a movie is one file and is rendered whole. When every frame is already on disk and passes the check, nothing renders and the Log says <i>Nothing to render</i>.</p>
+<p>With several cards picked with <b>Shift</b> it asks once for all (e.g. <i>27 of 27 frames of 3 renders…</i>). Frames that were on disk when the render opened, or from the run before Stop, are dark green. In Output the filter <b>Rendered</b> then shows only the frames of this run, <b>All</b> all of them.</p></div></div>
+</section>
+
+<!-- ============ 6 OUTPUT ============ -->
+<section class="page tight" style="font-size:8.7pt">
+<h2>6  The Output panel: preview and frames</h2>
+<div class="cols">
+<div><div class="shot"><img src="shots/c_output.png"></div></div>
+<div>
+<h3 style="margin-top:0">Preview</h3>
+<ul style="padding-left:5mm; margin:0 0 2mm">
+<li><b>Mouse wheel</b>: zoom, <b>dragging</b> moves the image.</li>
+<li><b>Double click</b>: back to the whole frame. When it already is, the preview grows over all three panels; back with <span class="kbd">Esc</span>.</li>
+<li>Zoomed in, the full resolution is loaded (EXR and 4K too).</li>
+<li>An EXR is shown on its format: a bbox smaller than the format sits in its place on black, an overscan bbox is cut. Right click › <b>Show the whole format</b> off: the bbox alone fills the preview.</li>
+<li><span class="kbd">Space</span> starts and stops playback. It never presses a button, so it never stops the render.</li>
+</ul>
+<h3>The bar under the preview</h3>
+<p>Previous frame · <b>Play/Pause</b> (plays the finished frames in a loop at the script's fps) · next frame · a slider over all frames · frame number · <b>enlarge</b> (preview over three panels, <span class="kbd">Esc</span> back). Under the bar: the frame's path, size, resolution, channels and check results.</p>
+</div>
+</div>
+<h3>Buttons</h3>
+<table>
+<tr><th style="width:34mm">Element</th><th>What it does</th></tr>
+<tr><td>Filter</td><td><b>All</b>: every frame at once: rendered, skipped, broken, <i>not on disk</i> and those still to render, and frames on disk outside the Framerange. The other filters are parts of it: <b>Rendered</b>: only frames rendered in this run. <b>Problems</b>: errors, suspiciously small frames and what the pixel check found. <b>Framerange</b>: only the frames of the chosen range.</td></tr>
+<tr><td><span class="btn">Check frames</span></td><td>Checks the files of all frames again: there, not empty, whole and readable, and not far smaller than the rest. A frame not on disk yet stays <i>not on disk</i> and does not count as broken.</td></tr>
+<tr><td><span class="btn">Check pixels</span></td><td>Checks the RGB of every frame in the background (EXR, PNG, JPEG, TIFF, DPX): black, empty and one-colour frames, frames the same as another anywhere in the sequence, a different size or bit depth; in EXR also NaN, inf and compression, not its other layers. A slate exactly the same as the first frame (nothing on it) shows <i>same as 1000</i> in red. About 0.1 s per 4K frame. It only reports, nothing renders again.</td></tr>
+<tr><td><span class="btn">Open folder</span></td><td>Opens the output folder.</td></tr>
+<tr><td><span class="btn">Delete</span></td><td>Deletes rendered frames from disk: all of them (the default) or a range you give. It asks first.</td></tr>
+</table>
+<h3>The list of frames</h3>
+<p>Columns: <b>Frame</b>, <b>State</b>, <b>Chunk</b>, <b>Worker</b> (which process rendered it), <b>Time</b>, <b>Size</b>, <b>Check frames</b>, <b>Check pixels</b>. With the All filter every frame is listed from the start and its state changes as it renders. After <b>Render again</b> frames do not disappear: they stay as <i>on disk, queued again</i> with their old size and time (you can view and play them) until the new render overwrites them. Frames on disk outside the chosen Framerange stay in the list, marked <i>not in Framerange</i>.</p>
+<div class="cols">
+<div class="menu"><img src="shots/m4_frame_menu.png" style="width:34%"></div>
+<div><b>Right click on a frame</b> (or on several selected):<br>
+<b>Render this frame / batch</b>: renders only these frames again (while the render runs, they are added to it).<br>
+<b>Delete this frame / batch</b>: deletes them from disk (only while the render does not run).</div>
+</div>
+</section>
+
+<!-- ============ 7 CHUNKS + DETAILS ============ -->
+<section class="page">
+<h2>7  The Chunks and Details panels</h2>
+<div class="cols">
+<div>
+<h3 style="margin-top:0">Chunks</h3>
+<div class="shot"><img src="shots/c_chunks.png"></div>
+<p>One row per chunk: <b>Chunk</b> (C01…), <b>Frames</b> (range), <b>Count</b>, <b>State</b>, <b>Process</b> (which renders it), <b>Done</b>, <b>Time</b>, <b>s / frame</b> and <b>Note</b> (why a chunk was rendered again, <i>try 2 of 3</i> and so on). A frame that failed three times, each in a fresh Nuke, is given up alone, in a chunk of its own; the rest of its chunk renders on.</p>
+<div class="menu"><img src="shots/m3_chunk_menu.png" style="width:70%"></div>
+<p><b>Right click:</b> <b>Render again</b> (the chunk again), <b>Show process log</b> (the log of the process that rendered it), <b>Delete frames from chunk</b> (only while the render does not run).</p>
+</div>
+<div>
+<h3 style="margin-top:0">Details</h3>
+<div class="shot"><img src="shots/c_details.png"></div>
+<p>Everything about the render in one place: the script and its snapshot, the Writes and output paths, format, fps, range, Nuke version, the Processes × Threads × Cache it runs with, times and the paths to the logs. Handy when you need to know exactly what was rendered.</p>
+</div>
+</div>
+<div class="box b small" style="margin-top:3mm"><b>MOV / MP4 / MXF:</b> instead of the frame list there is one movie file with its details (codec, profile, fps, resolution, timecode, frame count against the Write's settings) and a player with a zoom. Buttons <span class="btn">Check video</span>, <span class="btn">Open folder</span>, <span class="btn">Delete video</span>. After the render ffmpeg also reads every frame: black, one-colour and frozen frames (the same as the one before) are errors, red as in a sequence; nothing renders again for them. A movie cannot be split, so <b>one process with all the threads</b> renders it. That process runs <b>on top, beside the places of Processes</b>: it starts at once, even while other renders run, and an image sequence beside it loses no process. It does not count in Max renders at once; several movies each get a process. While an image sequence renders beside it, the movie's process is named after the places (W09 with Processes 8), otherwise it takes W01; it has its own row in System. It waits only when the memory is over Reload Nuke at. The memory rules close it last of all, because the movie would start again from the beginning.</div>
+</section>
+
+<!-- ============ 8 WORKERS + LOG ============ -->
+<section class="page tight" style="font-size:8.8pt">
+<h2>8  The Workers and Log panels</h2>
+<h3 style="margin-top:0">Workers: a timeline of the processes</h3>
+<div class="shot"><img src="shots/c_workers.png"></div>
+<p>One row per Nuke process (W01–W08), time from left to right. <span class="sw" style="background:#626262"></span><b>grey</b>: Nuke starts and opens the script (also when it is swapped for a fresh Nuke, labelled <i>again: reload</i>). <span class="sw" style="background:var(--gr)"></span><b>green</b>: finished chunks (with the chunk number). <span class="sw" style="background:var(--or)"></span><b>orange</b>: the chunk rendering now. <span class="sw" style="background:#8f7fc4"></span><b>purple</b>: the render hooks, beforeRender between the script load and the first chunk, afterRender after the last chunk (Settings › <i>Show render hooks in Workers</i>). The chunks of other renders are dimmed (Settings › <i>Dim other renders in Workers</i>). You see at once whether a process stands still, starts again or takes long to open the script. Empty time between two renders is cut out, and within a render a stretch of 30 s or more with no process: only a narrow space stays, so the renders keep their width. There is no time axis; a chunk's tooltip says how long it took.</p>
+<p><b>A right click on a process row</b> opens the same menu as in the System panel (chapter 9).</p>
+
+<p><b>Hovering over a chunk</b> shows its frames and how many of them rendered, how the chunk ended (<i>every frame rendered</i>, <i>stopped after frame 1012 for a reload (VRAM over 95 %)</i>, <i>stopped mid-chunk: GPU frozen</i>, <i>Nuke crashed (exit code …)</i>) and what the process did next (<i>then: on to C07</i>, <i>closed: RAM 98 %</i>). The rest of a stopped chunk goes back to the queue and another process finishes it.</p>
+<h3>Log</h3>
+<div class="shot"><img src="shots/c_log.png"></div>
+<p>RENDER+'s messages and the output of every Nuke process, with the time. Filter: <b>All</b>, <b>RENDER+ only</b> (only RENDER+'s messages), <b>Errors and warnings</b>. <span class="btn">Open log folder</span> opens the folder with this render's logs: the script snapshot, <code>job.json</code> and the <code>worker_NN.log</code> of every process.</p>
+<div class="box">Every process reports in the log how long it took to be ready, split into <b>Nuke starting</b> and <b>opening the script</b>. If starting takes 15 s or more, RENDER+ warns. A slow start is usually the licence or the pipeline's start-up scripts, not the script itself.</div>
+<div class="box b">The Log also says how long the render hooks took (<i>W01 ran the beforeRender hooks (2) in 0.31 s</i>, the Write's per-frame hooks summed up when the render ends) and warns when several processes waited at the same moment: as a rule for the disk, and then more processes will not make the render faster.</div>
+</section>
+
+<!-- ============ 9 SYSTEM ============ -->
+<section class="page">
+<h2>9  The System panel</h2>
+<div class="shot"><img src="shots/c_system.png"></div>
+<h3>Tiles and graphs</h3>
+<p>The tiles are equally wide, in the order <b>CPU</b> (load and threads), <b>RAM</b> (<i>X of Y GB – cache Z GB</i>: how much is used and how much of it the Nukes' cache holds; the tooltip splits what the Nuke processes take and what the rest of the PC takes), <b>GPU</b> (card load), <b>VRAM</b> (card memory), <b>Disk write</b>, <b>Disk read</b> and <b>Network</b>. The <b>Load</b> graph shows CPU, RAM, GPU and VRAM in %, the <b>Disk / network</b> graph transfers in MB/s. <b>CPU threads</b>: one bar per processor thread, so you see whether the whole PC is busy.</p>
+<h3>The process table</h3>
+<p>One row per place of Processes, also an empty place where no process runs right now (closed, waiting for memory), plus a row for each running movie. With only movies open, one row a movie.</p>
+<table>
+<tr><th style="width:30mm">Column</th><th>Meaning</th></tr>
+<tr><td>Process</td><td>The process number (W01…).</td></tr>
+<tr><td>Script · File</td><td>The script the process renders and the file it writes.</td></tr>
+<tr><td>State</td><td>What the process does and what it does next, e.g. <i>busy → reload (VRAM over 95 %)</i>, <i>closed (GPU frozen)</i>, <i>wait: Reload at 85 % of VRAM</i>, <i>running afterRender hooks</i>. Every text is in the table in chapter 13. The tooltip of a waiting place says exactly what it waits for.</td></tr>
+<tr><td>CPU</td><td>How many processor threads the process really uses (of how many it has).</td></tr>
+<tr><td>RAM · Cache</td><td>The real memory of the process and its Nuke cache against the limit.</td></tr>
+<tr><td>GPU · VRAM</td><td>Graphics card load and the VRAM of this process. Any card: NVIDIA, AMD or Intel Arc (on Linux NVIDIA and AMD).</td></tr>
+<tr><td>Frames · Avg frame · Last frame</td><td>How many frames it did, how long they took on average and the last one.</td></tr>
+<tr><td>Script load</td><td>How long Nuke took to start and open the script.</td></tr>
+<tr><td>Uptime · Chunk · Chunks</td><td>How long it runs, which chunk it is on and how many it did.</td></tr>
+<tr><td>PID · Frame · Peak RAM</td><td>Hidden columns: the Windows process ID, the current frame, the highest RAM.</td></tr>
+</table>
+</section>
+
+<section class="page">
+<div class="cols">
+<div><p><b>Click on the table header</b> to open the column list: tick a column to show or hide it, arrows change the order. Columns can also be dragged by the header. Widths and order are saved when the window closes.</p>
+<p><b>Right-click on a process</b> (in the table or on a row in Workers) opens the menu on the right. With several renders running, <i>Add process to</i> has a submenu to pick the render.</p></div>
+<div class="menu" style="display:flex; gap:4mm; align-items:flex-start"><img src="shots/m2_columns_menu.png" style="height:62mm; width:auto"><img src="shots/m1_process_menu.png" style="height:30mm; width:auto"></div>
+</div>
+<table>
+<tr><th style="width:42mm">Menu item</th><th>What it does</th></tr>
+<tr><td>Pause / Resume</td><td>Stops or resumes only this process.</td></tr>
+<tr><td>Close after this chunk</td><td>The process finishes its chunk and closes (State <i>busy → closes by me</i>, then <i>closed by me</i>), even a paused one or one already closing for memory. <b>Processes</b> drops by 1 and stays so.</td></tr>
+<tr><td>Close</td><td>Closes the process at once. Its chunk goes back to the queue. Another can then take its place.</td></tr>
+<tr><td>Work on › render</td><td>Moves the process to another running render (State <i>busy → move to</i> and the Write's name), after the frame or the chunk as Reload after says.</td></tr>
+<tr><td>Add process</td><td>Starts one more process (also by clicking an empty spot of the table). <b>Processes</b> goes up by 1 and stays so. The memory rules still apply.</td></tr>
+<tr><td>Start again · Remove process</td><td>On a closed process: starts it again, or removes it (also an empty place where no process runs). A removed one does not come back and <b>Processes</b> drops by 1.</td></tr>
+<tr><td>Show process log</td><td>Opens the log of this process.</td></tr>
+</table>
+</section>
+
+<!-- ============ 10 SETTINGS ============ -->
+<section class="page tight" style="font-size:9.2pt">
+<h2>10  The Job and Settings tabs: every setting</h2>
+<p class="small dim">Settings are saved at once. Each has a tooltip, the important ones a grey note under them.</p>
+<div class="cols"><div><div class="shot"><img src="shots/02c_job_panel.png"></div></div>
+<div>
+<h3 style="margin-top:0">Job tab: Job (the render selected at the top)</h3>
+<table>
+<tr><th style="width:30mm">Setting</th><th>What it does</th><th style="width:14mm">Default</th></tr>
+<tr><td>Slate frame</td><td>On: every render also renders a slate frame before its Framerange (1001-1020 → slate 1000). Next to the switch is the slate number of the selected render.</td><td class="def">on</td></tr>
+<tr><td>Framerange</td><td>The frames of the render, e.g. <code>1001-1100</code> or <code>1001-1010,1050</code>. Every render has its own. An empty field brings back the range from Nuke. Confirm with Enter or by clicking elsewhere. Locked while rendering.</td><td class="def">from Nuke</td></tr>
+<tr><td>Test</td><td><span class="btn">Test this script…</span> measures setups for this PC and shows the fastest (chapter 12).</td><td class="def">—</td></tr>
+</table></div></div>
+<h3>Job tab: Processes and Chunks (for all renders)</h3>
+<table>
+<tr><th style="width:52mm">Setting</th><th>What it does</th><th style="width:16mm">Default</th></tr>
+<tr><td>Processes</td><td>Nuke processes for all renders together. Movies have a process on top.</td><td class="def">8</td></tr>
+<tr><td>Threads</td><td>Threads per process (<code>-m</code>).</td><td class="def">4</td></tr>
+<tr><td>Cache</td><td>Nuke's cache limit per process in GB (<code>-c</code>). What a process really takes is in System › RAM. Too small a cache slows the render down: Nuke throws away and recomputes.</td><td class="def">by RAM</td></tr>
+<tr><td>Chunk: Auto / Fixed</td><td><b>Auto</b>: about 4 chunks per process, at most 10 frames (46 frames with 8 processes → 2, 96 → 3, 320+ → 10). <b>Fixed</b>: the size on the right. Applies to chunks not yet started.</td><td class="def">Auto</td></tr>
+<tr><td>Smaller chunks at the end</td><td>Towards the end of a render chunks get smaller, down to single frames, so all processes finish at about the same time.</td><td class="def">on</td></tr>
+</table>
+<div class="box">Processes, Threads and Cache are locked while rendering. Change the number of processes during a render with a right-click in System (<i>Add process</i>, <i>Close after this chunk</i>, <i>Remove process</i>).</div>
+</section>
+
+<section class="page tight" style="font-size:9.3pt">
+<div class="shot"><img src="shots/02b_settings_panel.png"></div>
+<h3>Settings tab: General</h3>
+<table>
+<tr><th style="width:52mm">Setting</th><th>What it does</th><th style="width:16mm">Default</th></tr>
+<tr><td>Start render on open</td><td>The render starts as soon as the window opens, without clicking Render.</td><td class="def">off</td></tr>
+<tr><td>Start next render when one ends</td><td>When a render ends or fails, the next render not yet started starts by itself, in the order of the cards. A render you stopped starts nothing.</td><td class="def">off</td></tr>
+<tr><td>Clear Nuke cache without asking</td><td>Render clears the cache of the open Nukes (buffers, playback cache, Blink cache) every time, without asking. Off: it asks first.</td><td class="def">off</td></tr>
+<tr><td>Sound when a render ends</td><td>A sound when a render ends, once the checks that are on are through. Another sound for an error, broken frames or a pixel problem. A stopped render is silent.</td><td class="def">on</td></tr>
+<tr><td>Check frames when a render ends</td><td>When a render ends (also after Stop), each rendered frame once: is it there, not empty, whole and readable, not far smaller than the rest. Off: a broken frame counts as done until you press Check frames.</td><td class="def">on</td></tr>
+<tr><td>Check pixels when a render ends</td><td>Right after the frame check, the RGB of every frame in the background (black, one colour, the same, a different format; NaN and inf in EXR; a movie: black, one-colour and frozen frames). Only reports.</td><td class="def">on</td></tr>
+<tr><td>Check pixels when a render opens</td><td>The same check of the frames already on disk, as soon as a render opens. Render stops it.</td><td class="def">on</td></tr>
+<tr><td>Max renders at once</td><td><b>1</b>: renders go one after another, the next starts loading while the last chunks of the one before finish. <b>2–3</b>: they run side by side and share the processes (not faster in total, but you see frames of every shot early). Movies do not count.</td><td class="def">3</td></tr>
+<tr><td>Show processes of all renders</td><td>Workers and System show the processes of every render. Off: only the selected one's.</td><td class="def">on</td></tr>
+<tr><td>Dim other renders in Workers</td><td>On the timeline the chunks of the selected render are bright, the others dimmed.</td><td class="def">on</td></tr>
+<tr><td>Show render hooks in Workers</td><td>The beforeRender and afterRender hooks of the script are purple blocks on the Workers timeline. Off: not drawn; they run either way and the Log keeps them.</td><td class="def">on</td></tr>
+<tr><td>Delete old render logs</td><td>When RENDER+ opens, log folders older than this many days are deleted. Never frames. The script copies of renders not open are packed (.gz, a fifth of the size) and unpacked when they render again.</td><td class="def">on, 15 days</td></tr>
+</table>
+<p class="small dim"><span class="btn">Check for updates</span> asks GitHub at once for the newest release (RENDER+ also asks at every start); a newer one opens the update window. <span class="btn">Reset to defaults</span> puts everything back to the defaults, table columns too.</p>
+</section>
+
+<section class="page" style="font-size:9.6pt">
+<h3>Settings tab: Performance and Optimization</h3>
+<table>
+<tr><th style="width:52mm">Setting</th><th>What it does</th><th style="width:16mm">Default</th></tr>
+<tr><td>Use GPU</td><td>Starts Nuke with <code>--gpu</code>, so GPU nodes (Kronos, ZDefocus, Denoise…) render on the graphics card. Each process has its own VRAM. Applies to processes started from now on.</td><td class="def">on</td></tr>
+<tr><td>Reload Nuke</td><td>A process closes Nuke and opens the script in a new one, with RAM and VRAM back at the start; it costs one script load. <b>When memory is full</b>: when RAM or VRAM has been over Reload Nuke at for Reload Nuke after, and only the process holding the most, one at a time. <b>After every chunk</b>: every process after every chunk.</td><td class="def">When memory is full</td></tr>
+<tr><td>Reload after</td><td>When a reload for memory happens. <b>Frame</b>: right after the frame the process just finished and wrote; the rest of its chunk goes back to the queue for the others, nothing is lost and the memory is free within a frame. <b>Chunk</b>: once its whole chunk is done; the frames of a chunk stay in one process (a node reading the frames around it finds them in its cache). Handing a place to another render, Work on and closing for full memory go the same way. After every chunk and Close after this chunk are always after the chunk.</td><td class="def">Frame</td></tr>
+<tr><td>Reload Nuke at</td><td>RAM % and VRAM %. When the memory stays at or over this for Reload Nuke after, the process holding the most of it reloads Nuke. Closed places come back only under this.</td><td class="def">RAM 95 %, VRAM 95 %</td></tr>
+<tr><td>Reload Nuke after</td><td>How long RAM or VRAM has to stay at or over Reload Nuke at before the process holding the most reloads (1–600 s). Shorter gives the memory back sooner; longer saves script loads when the memory only touches the mark.</td><td class="def">10 s</td></tr>
+<tr><td>Kill at</td><td>RAM % and VRAM %. Memory nearly full: one process closes at once, mid-frame. Its half-written frame is deleted and its chunk goes back to the queue. Never under Reload Nuke at, so the reload always comes first. Lower it if the PC freezes before.</td><td class="def">RAM 98 %, VRAM 98 %</td></tr>
+</table>
+<div class="box b small">The VRAM fields work only with Use GPU on. RENDER+ always watches the memory; it cannot be turned off. Chapter 13 describes every rule and time.</div>
+<h3>Manuals, Donation and Author tabs</h3>
+<p><b>Manuals</b>: a button with an icon for the manual in each language; it opens the PDF next to JKrender, or the one on GitHub when it is not there. <b>Donation</b>: PayPal and Revolut side by side, each with a QR code to scan with a phone, to support the author when JKrender saves you time. <b>Author</b>: Jan Kanta with his photo, links to his website, LinkedIn and GitHub, and why JKrender was made.</p>
+</section>
+
+<!-- ============ 11 HOW TO SET UP ============ -->
+<section class="page">
+<h2>11  How to set up a render</h2>
+<p>The recommended way for a new or heavy script:</p>
+<svg viewBox="0 0 760 150" width="100%">
+  <g font-size="11.5">
+    <rect x="0" y="10" width="140" height="100" rx="10" fill="#282828"/><text x="70" y="40" fill="#f7931e" font-size="22" font-weight="700" text-anchor="middle">1</text><text x="70" y="64" fill="#fff" text-anchor="middle" font-weight="700">Send the Write</text><text x="70" y="82" fill="#bbb" text-anchor="middle">Ctrl+Alt+R</text>
+    <rect x="155" y="10" width="140" height="100" rx="10" fill="#282828"/><text x="225" y="40" fill="#f7931e" font-size="22" font-weight="700" text-anchor="middle">2</text><text x="225" y="64" fill="#fff" text-anchor="middle" font-weight="700">Create tests</text><text x="225" y="82" fill="#bbb" text-anchor="middle">setups for this PC</text>
+    <rect x="310" y="10" width="140" height="100" rx="10" fill="#282828"/><text x="380" y="40" fill="#f7931e" font-size="22" font-weight="700" text-anchor="middle">3</text><text x="380" y="64" fill="#fff" text-anchor="middle" font-weight="700">Start the test</text><text x="380" y="82" fill="#bbb" text-anchor="middle">Round 1 and Round 2</text>
+    <rect x="465" y="10" width="140" height="100" rx="10" fill="#282828"/><text x="535" y="40" fill="#f7931e" font-size="22" font-weight="700" text-anchor="middle">4</text><text x="535" y="64" fill="#fff" text-anchor="middle" font-weight="700">Use these settings</text><text x="535" y="82" fill="#bbb" text-anchor="middle">takes the green row</text>
+    <rect x="620" y="10" width="140" height="100" rx="10" fill="#f7931e"/><text x="690" y="40" fill="#111" font-size="22" font-weight="700" text-anchor="middle">5</text><text x="690" y="64" fill="#111" text-anchor="middle" font-weight="700">Render</text><text x="690" y="82" fill="#111" text-anchor="middle">and watch System</text>
+  </g>
+  <text x="0" y="140" font-size="11" fill="#555">Steps 2–4 are in the Test this script window. Light scripts can go straight on the default 8 × 4; a test pays off when a render takes tens of minutes.</text>
+</svg>
+
+<h3>A guide (Ryzen 9950X, 32 threads, 94 GB RAM, RTX 3090 24 GB)</h3>
+<table>
+<tr><th>Kind of script</th><th>Processes × Threads</th><th>Why</th><th>Measured</th></tr>
+<tr><td>Light comp, keying, grade</td><td><b>8 × 4</b></td><td>One Nuke does not use all threads, more processes do.</td><td class="small">a 4K test script: 8 × 4 the fastest</td></tr>
+<tr><td>Heavy comp (Defocus, Denoise, many layers)</td><td><b>4 × 8</b> or <b>2 × 16</b></td><td>One process uses more threads. 8 processes run out of RAM and processes close.</td><td class="small">heavy comp: 4 × 8 with 12 GB cache 17 fr/min, 2 × 16 16 fr/min</td></tr>
+<tr><td>A script whose VRAM grows (GPU nodes)</td><td><b>1–2 × 32/16</b></td><td>VRAM grows with every frame; more processes do not fit on the card.</td><td class="small">VRAM +1.7 GB per frame → 1 × 32</td></tr>
+</table>
+
+<h3>How to tell the settings are not good</h3>
+<div class="cols">
+<div class="card"><h4 style="color:var(--rd)">Short of memory</h4>System › RAM is at Reload Nuke at, State shows <i>wait: Reload at … of RAM</i> or <i>closed (RAM 98 %)</i>, processes close and start again (grey blocks in Workers). <b>Fix:</b> fewer processes with more threads, or a smaller Cache.</div>
+<div class="card"><h4 style="color:var(--rd)">Full graphics card</h4>VRAM at 95 %, State often shows <i>busy → reload (VRAM over 95 %)</i>, <i>closed (VRAM 98 %)</i> or <i>closed (GPU frozen)</i>. When it keeps happening, the Log says fewer processes with more threads may be faster (it changes nothing itself). <b>Fix:</b> fewer processes (Test this script shows how many), or turn off Use GPU.</div>
+<div class="card"><h4 style="color:var(--or)">CPU not used</h4>CPU threads are mostly empty and RAM has room. <b>Fix:</b> add a process (right click › Add process) or raise Threads.</div>
+<div class="card"><h4 style="color:var(--or)">Long script opening</h4>Grey blocks in Workers are long, Script load is high. At start the Nukes compete for licences and start-up scripts. <b>Fix:</b> longer chunks hide it; it usually has nothing to do with the script itself.</div>
+</div>
+<div class="box g"><b>The best measure is the Speed tile</b> (frames per minute). Compare it between settings on the same script, or leave it to <i>Test this script</i>.</div>
+</section>
+
+<!-- ============ 12 TEST ============ -->
+<section class="page tight" style="font-size:8.2pt">
+<h2>12  Test this script</h2>
+<div class="shot"><img src="shots/11_test.png"></div>
+<p class="cap">A finished test: the green row is the fastest, the orange one second. Winner test shows how much longer the test took with the others, Winner Whole Shot the same for the whole shot.</p>
+<div class="cols">
+<div>
+<h3 style="margin-top:0">Buttons at the top</h3>
+<p><span class="btn">Create tests</span> looks at the computer (the line under the buttons: CPU, cores and threads, on Intel performance and efficiency cores, RAM, graphics) and makes <b>7 setups</b> from 1 process with all threads to as many processes as the PC takes: each process at least 4 threads and at least 4 GB cache. On 32 threads and 94 GB: 1×32, 2×16, 3×10, 4×8, 5×6, 6×5, 8×4. Past 64 threads a process gets at most 64 (one processor group in Windows). It replaces everything in the table.</p>
+<p><span class="btn">Add test</span> adds a setup of your own (Processes, Threads, Cache, Reload Nuke and Reload after), <span class="btn">Remove test</span> removes the selected ones. <b>Right-click</b> on a row: <b>Edit test</b>. Your own tests are remembered. The rule of each setup is in the <b>Reload Nuke Rule</b> column right after Processes x threads: <i>memory full, frame</i>, <i>memory full, chunk</i> or <i>every chunk</i>.</p>
+<p>The <b>Cache</b> of each setup is the RAM for Nuke (less a reserve for Windows) divided by the number of processes, less the 4 GB a process takes besides its cache. Whatever is running at the moment does not matter.</p>
+<p>The line above the table says how many frames the test takes: <i>Round 1: 3 frames a process, Round 2: 8 a process, the same frames for every setup</i>.</p>
+</div>
+<div>
+<h3 style="margin-top:0">How the test runs</h3>
+<p>Frames are taken from <b>6 places spread over the whole shot</b> (from the first frame to the last), a few frames in a row at each. <b>All setups of a round render the same frames.</b></p>
+<p><b>Round 1:</b> each setup briefly, 3 frames a process of the setup with the most processes (24 frames on 32 threads), at most 3 minutes. <b>Round 2:</b> the two fastest (and any within 5 % of the best) again, with 8 frames a process of the setup with the most processes (8 processes → 64 frames), at most 6 minutes. That way growing memory and Reload Nuke show in the test, not only the first frames. A setup 1.5× slower than the best stops; after two like that, the larger process counts are left out.</p>
+<p><b>Winner test</b>: how much longer the test took than with the fastest (the same frames, Nuke's start included). <b>Winner Whole Shot</b>: an estimate for the whole shot = the test's time + the remaining frames at Frames / min. The start is paid once, the slower rate on every frame, so on a long shot the difference grows (e.g. test +0:10, whole shot +0:43). The cell's tooltip has both times.</p>
+<p><b>Frames / min</b> is counted once the processes are going: Nuke's start and the first frame of each process do not count; in a long render they happen only once. <b>Frames / s</b> is the same per second.</p>
+<p>Columns: <b>Reload Nuke Rule</b>, <b>Avg processes</b> (how many processes rendered on average), <b>Round 1</b>, <b>Round 2</b> (time of the round, frames, start), <b>Frames / min</b>, <b>Frames / s</b>, <b>Frame</b>, <b>CPU / RAM / GPU / VRAM avg</b>, <b>Fell</b> (processes that fell), <b>Reloads</b> (how often Nuke was reloaded), <b>Winner test</b>, <b>Winner Whole Shot</b>, <b>State</b>. A click on a header sorts; columns can be resized and moved.</p>
+<p><span class="btn">Use these settings</span> takes the green row into Job and Settings, Reload Nuke and Reload after too. Frames go to a test folder and are deleted; the Write's hook knobs do not run in a test, and no afterRender at all. Tables stay in <code>~/.nuke/JKrender/settings/test_results</code>.</p>
+</div>
+</div>
+<div class="cols"><div><div class="shot" style="max-width:62mm"><img src="shots/d2_add_test.png"></div></div>
+<div><p class="small" style="margin-top:0">The <b>Add test</b> window (and the same <b>Edit test</b> from the right click).</p>
+<div class="box">Nothing else should render during a test: it would measure two renders fighting over the PC. The test does not start next to a render.</div></div></div>
+</section>
+
+<!-- ============ 13 RAM VRAM ============ -->
+<section class="page tight" style="font-size:8.8pt">
+<h2>13  Watching RAM and VRAM</h2>
+<p>RENDER+ always watches the memory, so Windows never starts swapping and the graphics card does not fill up. The rules are general: they follow no number for a particular PC or script, only the percentages in Settings and what the processes really take. They apply to every place, but always act <b>one process at a time</b>.</p>
+<svg viewBox="0 0 760 250" width="88%">
+  <rect x="40" y="16" width="60" height="200" rx="4" fill="#eee" stroke="#ccc"/>
+  <rect x="40" y="60" width="60" height="156" rx="4" fill="#7fae58" opacity=".35"/>
+  <line x1="30" y1="24" x2="110" y2="24" stroke="#d4503f" stroke-width="2.5"/><text x="114" y="28" font-size="10" fill="#d4503f" font-weight="700">Kill at 98 %</text>
+  <line x1="30" y1="34" x2="110" y2="34" stroke="#f7931e" stroke-width="2.5"/><text x="114" y="44" font-size="10" fill="#f7931e" font-weight="700">Reload Nuke at 95 %</text>
+  <line x1="30" y1="60" x2="110" y2="60" stroke="#7fae58" stroke-width="1.5" stroke-dasharray="4 3"/><text x="114" y="64" font-size="9.5" fill="#557a3a">places return: under Reload at,</text><text x="114" y="76" font-size="9.5" fill="#557a3a">and one more process must fit</text>
+  <text x="70" y="234" font-size="11" text-anchor="middle">memory</text>
+  <g font-size="10.3">
+    <rect x="260" y="4" width="500" height="44" rx="6" fill="#fbeaea"/><text x="272" y="21" font-weight="700">Kill at (98 %)</text><text x="272" y="38">One process closes at once, mid-frame. Its chunk back to the queue.</text>
+    <rect x="260" y="54" width="500" height="44" rx="6" fill="#fdf1e2"/><text x="272" y="71" font-weight="700">Reload Nuke at (95 %) for Reload Nuke after (10 s)</text><text x="272" y="88">The process holding the most reloads Nuke after its frame (or chunk).</text>
+    <rect x="260" y="104" width="500" height="44" rx="6" fill="#f6f6f7"/><text x="272" y="121" font-weight="700">GPU frozen (from 90 % VRAM)</text><text x="272" y="138">The processes wait for the card and do nothing: the last started closes.</text>
+    <rect x="260" y="154" width="500" height="44" rx="6" fill="#f6f6f7"/><text x="272" y="171" font-weight="700">The 1.3 rule</text><text x="272" y="188">A place waits 5 s, memory over the mark: a process grown 1.3× reloads.</text>
+    <rect x="260" y="204" width="500" height="44" rx="6" fill="#eef5e8"/><text x="272" y="221" font-weight="700">Places return</text><text x="272" y="238">5 s after a close, memory under the mark for 5 s, one place at a time.</text>
+  </g>
+</svg>
+<h3>The rules</h3>
+<table>
+<tr><th style="width:36mm">Rule</th><th>When</th><th>What happens</th></tr>
+<tr><td>Reload Nuke<br><span class="small dim">When memory is full</span></td><td>RAM or VRAM has stayed at or over Reload Nuke at for Reload Nuke after, 10 s unless set (one reading is not enough).</td><td>Only the process holding the most of what is short closes after its frame (Reload after: Frame) or its chunk and opens the script in a new Nuke. That starts 3 s later if the memory is under the return mark; otherwise its place waits. The next reload only once the new Nuke rendered its first frame and the memory is still high. The last running process always starts again.</td></tr>
+<tr><td>Reload Nuke<br><span class="small dim">After every chunk</span></td><td>After every chunk.</td><td>Every process reloads Nuke after every chunk. Not on the last chunks of a render: the new one would have nothing to do.</td></tr>
+<tr><td>Kill at</td><td>RAM or VRAM reaches Kill at.</td><td>One process closes at once. While some processes are still starting (no frame yet), the least loaded of those closes: it has done no work yet. Otherwise the one holding the most, so one close is enough. A movie and a process you started by hand go last. VRAM Kill at is skipped when closing would not get the card under Kill at (other programs hold the VRAM); the Log says so every 2 minutes.</td></tr>
+<tr><td>GPU frozen</td><td>VRAM from 90 % and every working process but one (at least 2) without CPU for 15 s and at least 2× the frame time; or no frame for 2.5× the usual frame time, at least 45 s.</td><td>Nuke waits for a full card. The process started last closes (a movie last), its chunk goes back to the queue. The next such close at the earliest 15 s later.</td></tr>
+<tr><td>The 1.3 rule</td><td>A closed place has waited 5 s for memory and the memory is still over the mark it comes back under.</td><td>The process holding the most of what is short reloads, if it grew at least 1.3× since its first chunk (Nuke keeps memory it no longer needs). A script that simply needs the memory is left alone. Once the memory is under the mark, the place comes back by itself and nothing reloads.</td></tr>
+<tr><td>A place returns</td><td>5 s after the close; RAM and VRAM under the return mark for 5 s.</td><td>The return mark is Reload Nuke at, or lower: Kill at less one process at the largest size processes reached in this render (until then Cache + 4 GB). Places return one at a time: the next after the returned one's first frame, while the memory holds the places. A place freed by a render or a movie that ended returns at once.</td></tr>
+</table>
+</section>
+
+<section class="page" style="font-size:9.3pt">
+<h3 style="margin-top:0">Every time and threshold</h3>
+<table>
+<tr><th style="width:62mm">What</th><th style="width:30mm">Value</th><th>Where it changes</th></tr>
+<tr><td>Reload Nuke at (RAM, VRAM)</td><td>95 %, 95 %</td><td>Settings › Performance and Optimization</td></tr>
+<tr><td>Kill at (RAM, VRAM)</td><td>98 %, 98 %</td><td>Settings, never under Reload Nuke at</td></tr>
+<tr><td>How long memory must stay over Reload Nuke at</td><td>10 s</td><td>Settings › Reload Nuke after (1–600 s)</td></tr>
+<tr><td>Start of the new Nuke after a reload</td><td>3 s</td><td>fixed</td></tr>
+<tr><td>The 1.3 rule: place waiting / process growth</td><td>5 s / 1.3×</td><td>fixed</td></tr>
+<tr><td>GPU frozen: from VRAM</td><td>90 %</td><td>fixed</td></tr>
+<tr><td>GPU frozen: without CPU</td><td>15 s and 2× frame time</td><td>fixed</td></tr>
+<tr><td>GPU frozen: no frame</td><td>2.5× frame time, at least 45 s</td><td>fixed</td></tr>
+<tr><td>Between two GPU frozen closes</td><td>15 s</td><td>fixed</td></tr>
+<tr><td>A place returns: after a close / memory free in a row</td><td>5 s / 5 s</td><td>fixed</td></tr>
+<tr><td>Gap between Nuke starts</td><td>0.3 s</td><td>fixed</td></tr>
+<tr><td>Tries of a frame before it is given up</td><td>3 (each in a fresh Nuke, 3 tries in each)</td><td>fixed</td></tr>
+</table>
+</section>
+
+<section class="page" style="font-size:9.3pt">
+<h3>The texts in the State column</h3>
+<table class="small">
+<tr><th style="width:62mm">State</th><th>Meaning</th></tr>
+<tr><td>loading · idle · busy · paused</td><td>Nuke starts and opens the script · waits for a chunk · renders · paused.</td></tr>
+<tr><td>quitting</td><td>Nuke is closing.</td></tr>
+<tr><td>running afterRender hooks</td><td>Runs the render's afterRender hooks, once at the end; then it closes.</td></tr>
+<tr><td>busy → reload (VRAM over 95 %)</td><td>Memory has been over Reload Nuke at for Reload Nuke after and this process holds the most: it reloads Nuke after its frame or chunk.</td></tr>
+<tr><td>busy → reload (1.3 rule)</td><td>A place waits for memory and this process grew 1.3×: it reloads.</td></tr>
+<tr><td>busy → reload</td><td>Reload Nuke: After every chunk.</td></tr>
+<tr><td>quitting → reload (1.3 rule)</td><td>Closing for a reload, why in the brackets.</td></tr>
+<tr><td>busy → closes (RAM full) · (VRAM full)</td><td>The memory holds the places down: the process closes after its frame or chunk.</td></tr>
+<tr><td>busy → closes by me</td><td>You chose Close after this chunk.</td></tr>
+<tr><td>busy → move to Write2</td><td>Goes to another render (Work on, or its place goes to a render that started beside it).</td></tr>
+<tr><td>busy → another render</td><td>Its place goes to another render.</td></tr>
+<tr><td>closed (reload)</td><td>Closed for a reload, a new Nuke starts right away.</td></tr>
+<tr><td>closed (RAM 98 %) · closed (VRAM 98 %)</td><td>Closed by Kill at.</td></tr>
+<tr><td>closed (GPU frozen)</td><td>Closed because the card froze.</td></tr>
+<tr><td>closed by me · closed</td><td>You closed it · closed for no reason of RENDER+'s (the render ended).</td></tr>
+<tr><td>wait: 5 s</td><td>The place may come back in 5 s.</td></tr>
+<tr><td>wait: Reload at 85 % of VRAM (2 starting)</td><td>The place comes back once VRAM drops under 85 %; two processes are still starting and RENDER+ keeps room for them.</td></tr>
+<tr><td>wait: VRAM ok, checking</td><td>The memory is under the mark; checking it stays there 5 s.</td></tr>
+<tr><td>wait: W03 1st frame</td><td>Waits for W03 to render its first frame, to see how much a process takes.</td></tr>
+<tr><td>coming back</td><td>The place is starting again.</td></tr>
+</table>
+<div class="box small">The Log writes every wait: <i>A place waits for RAM: it comes back under 85 % (now 97 %…)</i>, <i>RAM 84 %: under 85 %, a place comes back once it stays there 5 s</i> and <i>The places waiting for RAM are back after 5:04, 7 s after it dropped under the mark</i>.</div>
+<div class="box b small"><b>There is no VRAM cap per process.</b> Cache (<code>-c</code>) limits only Nuke's RAM cache. A process's graphics memory cannot be limited: Windows cannot do it and Nuke's Blink cache setting has no effect in a render (measured). So RENDER+ controls VRAM with the number of processes and Reload Nuke.</div>
+</section>
+
+<!-- ============ 14 CHECKS, SOUND, CRASH, DATA ============ -->
+<section class="page tight" style="font-size:8.6pt">
+<h2>14  Checks, sounds, crashes and data</h2>
+<h3>Checking the output</h3>
+<div class="shot"><img src="shots/c_problems.png"></div>
+<p class="cap">A render with a cut-off frame (1030) and a black frame (1031), both found by Check frames and Check pixels by hand: a red bar, red frames in the map, the Problems filter shows only them.</p>
+<table>
+<tr><th style="width:40mm">Check</th><th>When</th><th>What it looks for</th></tr>
+<tr><td>Check frames</td><td>When the render ends and after Stop (can be turned off), and with the button. Always when a render opens and before Render.</td><td>Missing, empty, cut-off and unreadable files (EXR, PNG, JPEG, DPX), suspiciously small frames.</td></tr>
+<tr><td>Check pixels</td><td>When the render ends, when it opens (can be turned off) and with the button.</td><td>R, G and B of EXR, PNG, JPEG, TIFF and DPX: black, empty and one-colour frames, frames the same as another, a slate with nothing on it, a different size and bit depth. In EXR also NaN, inf and compression; its other layers are not looked at (a frame of those only: <i>no RGB</i>). Other formats: only identical files.</td></tr>
+<tr><td>Movie check</td><td>For MOV, MP4 and MXF, when the render ends and with Check video.</td><td>Codec, profile, fps, resolution, timecode and frame count against the Write's settings; with Check pixels on, black, one-colour and frozen frames (the same as the one before), as errors.</td></tr>
+</table>
+<h3>Sound after a render</h3>
+<p>After the render the checks run in the order <b>Check frames → Check pixels</b>; the sound comes once those that are on are through (with both off, right after the render).</p>
+<p><b>A happy sound</b>: everything is fine. <b>An error sound</b>: the render failed, has broken frames or the pixel check found a problem. A render stopped by hand is silent.</p>
+<h3>When a Nuke process crashes</h3>
+<p>Its half-written frame is deleted and the chunk goes back to the queue. A frame that throws an error is tried again in the same Nuke (when Nuke then stays quiet and writes nothing, as with a Write that has no channels, it goes on at once), then in a fresh Nuke, up to 3 times; only that frame is then given up, the rest of the chunk renders on. The card does not turn red for a crash; its tooltip says how many times Nuke crashed. In Workers the chunk's tooltip says <i>Nuke crashed (exit code …)</i>.</p>
+</section>
+
+<section class="page" style="font-size:9.4pt">
+<h3>Render hooks of a pipeline</h3>
+<p>The Write's hook knobs and what a pipeline adds with <code>nuke.addBeforeRender</code> / <code>nuke.addAfterRender</code> run as when one Nuke renders the whole range: <b>afterRender</b> once, when every frame is on disk, in the process that rendered the last chunk (<code>nuke.thisNode()</code> is the Write); <b>beforeRender</b> once in each Nuke, before its first frame; <b>beforeFrameRender / afterFrameRender</b> on every frame. A hook that gathers something frame by frame sees only its own process's frames. A hook that fails turns the card red; the traceback is in the process log.</p>
+<h3>When RENDER+ goes down</h3>
+<p>The cards come back the next time RENDER+ opens (for example with the next render sent from Nuke). What is on disk counts and the Nuke processes left over are ended. A render that was going waits for Render and then renders what is missing. When you close the window normally, nothing comes back.</p>
+<h3>Render data</h3>
+<p>Every render writes <code>report.json</code> into its log folder: CPU, RAM and graphics card of this PC, settings, speed, memory peaks, closing for limits, Nuke's start, opening the script and the kinds of nodes in the script. <b>It holds no script names, paths or errors</b>; a script is known only by an ID that stays the same across its versions. When you run into a bug, send the render's log folder.</p>
+</section>
+
+<!-- ============ 15 CHEAT SHEET ============ -->
+<section class="page tight" style="font-size:9.6pt">
+<h2>15  Mouse and keys: cheat sheet</h2>
+<table>
+<tr><th style="width:62mm">Where and what</th><th>Result</th></tr>
+<tr><td><span class="kbd">Ctrl+Alt+R</span> in Nuke</td><td>Sends the selected Writes to RENDER+.</td></tr>
+<tr><td>Click on a render card</td><td>Picks the render; the whole window shows its data.</td></tr>
+<tr><td><span class="kbd">Shift</span> + click on cards</td><td>Picks several renders for Render, Render again, Pause, Stop.</td></tr>
+<tr><td>Click on a frame in the frame map</td><td>Opens the frame in the preview.</td></tr>
+<tr><td><span class="kbd">Space</span></td><td>Play / stop the preview (never stops the render).</td></tr>
+<tr><td>Wheel / drag in the preview</td><td>Zoom / move the image.</td></tr>
+<tr><td>Double click in the preview</td><td>The whole frame; when it already is, a big preview.</td></tr>
+<tr><td>Right click in the preview</td><td>Show the whole format: an EXR on its format, or its bbox alone.</td></tr>
+<tr><td><span class="kbd">Esc</span></td><td>Back from the big preview.</td></tr>
+<tr><td>Right click on a frame (Output)</td><td>Render this frame / batch, Delete this frame / batch.</td></tr>
+<tr><td>Hover over a chunk (Workers)</td><td>Its frames, how the chunk ended and what the process did next; over a purple block, the render hooks and how long they took.</td></tr>
+<tr><td>Right click on a chunk (Chunks)</td><td>Render again, Show process log, Delete frames from chunk.</td></tr>
+<tr><td>Right click on a process (System, Workers)</td><td>Pause, Close after this chunk, Close, Remove process, Work on, Add process, Start again, Show process log.</td></tr>
+<tr><td>Right click on an empty spot in System</td><td>Add process, Remove process.</td></tr>
+<tr><td>Click on the System table header</td><td>Which columns and in what order.</td></tr>
+<tr><td>Dragging a panel border</td><td>Resizes the panels (saved).</td></tr>
+<tr><td>Framerange + <span class="kbd">Enter</span></td><td>Confirms the new range (Job tab).</td></tr>
+</table>
+<div class="shot" style="width:78%; margin-left:auto; margin-right:auto"><img src="shots/09_done.png"></div>
+<p class="cap">A finished render: a green bar; the card top right shows how long the renders took.</p>
+</section>
+
+<!-- ============ 16 TROUBLESHOOTING ============ -->
+<section class="page tight" style="font-size:8.8pt">
+<h2>16  When something does not work</h2>
+<table>
+<tr><th style="width:58mm">Problem</th><th>What to do</th></tr>
+<tr><td>Nuke processes take long to start (30–50 s)</td><td>Usually Nuke's start (licence, the pipeline's start-up scripts) while the PC renders. The Log splits it: <i>Nuke started in … / script opened in …</i>.</td></tr>
+<tr><td>Processes close and start again</td><td>RAM or VRAM ran out (State in System, Log). Fewer processes with more threads or a smaller Cache; Test this script shows what is fastest.</td></tr>
+<tr><td>State shows <i>busy → reload (…)</i></td><td>RAM or VRAM has been over Reload Nuke at for Reload Nuke after (10 s); the process holding the most reloads Nuke after its frame or chunk (Settings › Reload after). If it keeps happening, more processes run than fit.</td></tr>
+<tr><td>A place waits long (<i>wait: Reload at …</i>)</td><td>One more process does not fit in memory. The State tooltip and the Log say what the memory has to drop under. If another program holds the memory, close it; the place then comes back by itself within seconds.</td></tr>
+<tr><td><i>closed (GPU frozen)</i></td><td>The graphics card was so full the Nukes stood still. Fewer processes, or a lower VRAM Reload Nuke at.</td></tr>
+<tr><td>The whole render is slower than last time</td><td>Check the Cache: too small (e.g. 4 GB for a heavy script) means Nuke throws away and computes again, and frames take several times longer.</td></tr>
+<tr><td>The script opens in Nuke with a knob error</td><td>E.g. <i>LensDistortion2.serialiseKnob: Failed to load</i> (a node from another version, a missing plug-in). RENDER+ renders on, as Nuke does in the GUI; the message is in the process's log.</td></tr>
+<tr><td>Yellow bar "not checked"</td><td>The frame check is off (Check frames when a render ends) or did not run. Press Check frames.</td></tr>
+<tr><td>Red card or bar</td><td>The card's tooltip says what went wrong; Output › the Problems filter shows which frames. Right click <i>Render this frame / batch</i>. The bar is worked out again after Check frames and Check pixels by hand too.</td></tr>
+<tr><td>No EXR preview</td><td>numpy/OpenEXR are missing. Delete <code>lib/DECLINED</code> and restart Nuke, or install them as the README says.</td></tr>
+<tr><td>Movies are not checked or played</td><td>ffmpeg is missing. Delete <code>lib/DECLINED_FFMPEG</code> and restart Nuke, or <code>winget install ffmpeg</code>.</td></tr>
+<tr><td>No update window</td><td>RENDER+ asks GitHub when it opens; offline or behind a firewall nothing shows. Settings › Check for updates says whether GitHub could be reached. A git clone updates with <code>git pull</code>.</td></tr>
+<tr><td>The render did not start at once</td><td>State Waiting: other renders already use the PC (Max renders at once), or it waits for memory.</td></tr>
+<tr><td>Clearing Nuke's cache does not work</td><td>After updating RENDER+, restart Nuke once.</td></tr>
+<tr><td>The Log says the processes waited at the same moment</td><td>Something they share held them up, as a rule the disk the frames go to (or the plates come from). More processes will not help; a faster disk (NVMe) or less data a frame will.</td></tr>
+<tr><td>Red card: an afterRender hook failed</td><td>The frames are fine; the hook (a publish, a csv…) did not finish. The card's tooltip says which, the process log has the traceback.</td></tr>
+<tr><td>Nuke 15 or older: <i>JKrender needs a Python with PySide6</i></td><td>Install Python 3.10 or later and <code>python -m pip install PySide6 psutil</code>, or set <code>JKRENDER_PYTHON</code>.</td></tr>
+<tr><td>Not sure what was rendered</td><td>The Details panel and Log › Open log folder (script snapshot and job.json).</td></tr>
+</table>
+<div class="box r"><b>Found a bug?</b> Send the author the render's log folder (Open Renders Folder) and a description of what happened.</div>
+<p class="dim small" style="margin-top:10mm">JKrender 1.0 · github.com/JanKanta/JKrender · guide updated 27 November 2026. The pictures are from a sample render (shots sh010 and sh020).</p>
+</section>

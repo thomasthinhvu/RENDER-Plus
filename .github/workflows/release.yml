@@ -1,0 +1,66 @@
+name: Release RENDER+ (Win / macOS / Linux)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-tauri:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            artifact_name: RENDER+-Windows-x64
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            artifact_name: RENDER+-macOS-arm64
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            artifact_name: RENDER+-Linux-x64
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Build Tauri Release
+        working-directory: rust
+        run: |
+          cargo build --release --target ${{ matrix.target }}
+
+      - name: Package executable
+        shell: bash
+        run: |
+          mkdir -p dist
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            cp "rust/target/${{ matrix.target }}/release/RenderPlus.exe" "dist/${{ matrix.artifact_name }}.exe"
+          elif [ "${{ runner.os }}" = "macOS" ]; then
+            cp "rust/target/${{ matrix.target }}/release/RenderPlus" "dist/${{ matrix.artifact_name }}"
+            chmod +x "dist/${{ matrix.artifact_name }}"
+          else
+            cp "rust/target/${{ matrix.target }}/release/RenderPlus" "dist/${{ matrix.artifact_name }}"
+            chmod +x "dist/${{ matrix.artifact_name }}"
+          fi
+
+      - name: Upload to GitHub Release
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: dist/*

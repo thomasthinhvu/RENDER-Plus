@@ -1,0 +1,14 @@
+{
+  "_help": "Fill what you have; empty ones do not show. The Donation tab reads this when JKrender opens. QR images: PNG files next to this one, named in the *_qr fields.",
+  "intro": "JKrender is free. If it saves you time on your renders, you can support it here. Your donation helps keep JKrender improving and maintained. Thank you!",
+  "kofi": "",
+  "kofi_qr": "",
+  "paypal": "https://www.paypal.com/donate/?hosted_button_id=DDGW26T8GBR8S",
+  "paypal_qr": "paypal_qr.png",
+  "revolut": "revolut.me/honzabw0t",
+  "revolut_qr": "revolut_qr.png",
+  "bank_name": "",
+  "bank_iban": "",
+  "bank_note": "",
+  "bank_qr": ""
+}

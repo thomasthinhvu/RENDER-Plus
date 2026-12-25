@@ -1,0 +1,48 @@
+[package]
+name = "render-plus"
+version = "3.4.0"
+description = "RENDER+ - chunked Nuke renderer, Live Nuke manager and LAN render farm (Rust + Tauri v2)"
+authors = ["Thomas Thinh Vu"]
+edition = "2021"
+
+[lib]
+name = "render_plus_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "RenderPlus"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "multipart", "rustls-tls"] }
+dirs = "6"
+uuid = { version = "1", features = ["v4"] }
+rayon = "1"
+walkdir = "2"
+crc32fast = "1"
+xxhash-rust = { version = "0.8", features = ["xxh64"] }
+sha2 = "0.10"
+regex = "1"
+notify = "7"
+rfd = "0.15"
+chrono = "0.4"
+base64 = "0.22"
+sysinfo = "0.33"
+exr = "1"
+
+[dev-dependencies]
+proptest = "1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

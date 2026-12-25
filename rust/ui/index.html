@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RENDER+ 3.30</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Row 0: Shot Cards Flow Grid + Queue Header Actions + TotalCard -->
+    <div id="queueCardsWrap" class="queue-cards-wrap hidden">
+      <div class="queue-main-col">
+        <div class="queue-head-bar">
+          <div class="queue-head-actions">
+            <button id="btnSelAll" class="btn-xs">Select All</button>
+            <button id="btnSelDone" class="btn-xs">Select Done</button>
+            <button id="btnClearDone" class="btn-xs">Clear Done</button>
+            <button id="btnClearQueue" class="btn-xs btn-xs-danger">Clear All</button>
+          </div>
+        </div>
+        <div id="cardsScroll" class="cards-scroll"></div>
+      </div>
+      <div id="totalCard" class="total-card hidden"></div>
+    </div>
+
+    <!-- Row 1: Input & Workspace -->
+    <div class="bar-row toolbar-row">
+      <button id="btnLiveNuke" class="btn btn-live">From Live Nuke</button>
+      <div class="btn-seg">
+        <button id="btnOpenNk" class="btn">Open .nk…</button>
+        <button id="btnBatchShots" class="btn">Batch Shots…</button>
+      </div>
+      <span class="bar-sep"></span>
+      <button id="btnPublish" class="btn btn-publish">Publish</button>
+      <span class="dim full-only">Drop .nk / folders anywhere to add renders</span>
+      <span class="spacer"></span>
+      <button id="kitsuBadge" class="badge-dim kitsu-btn" title="Click to Login / Select Kitsu Project">KITSU: Offline</button>
+      <label class="chk-inline dim" title="Always on top"><input id="chkAlwaysOnTop" type="checkbox" /> Pin</label>
+      <button id="btnToggleCompact" class="btn-tool btn-compact-toggle" title="Toggle Compact / Full Mode">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9.5 2.5h4v4"/>
+          <path d="M6.5 13.5h-4v-4"/>
+          <path d="M13.5 2.5l-4.5 4.5"/>
+          <path d="M2.5 13.5l4.5-4.5"/>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Row 2: Render Control + Farm + Pre-Flight & Schedule -->
+    <div class="bar-row toolbar-row">
+      <div id="renderControlFrame" class="render-ctl-frame">
+        <button id="btnRender" class="btn btn-primary">Render</button>
+        <button id="btnPause" class="btn" disabled>Pause</button>
+        <button id="btnStop" class="btn" disabled>Stop</button>
+      </div>
+      <button id="btnRenderFarm" class="btn btn-farm">Render on Farm</button>
+      <span class="bar-sep"></span>
+      <button id="btnPreflight" class="btn">Pre-Flight</button>
+      <label class="chk-inline"><input id="chkSchedAt" type="checkbox" /> Start at</label>
+      <input id="inpSchedTime" class="inp-sm" type="time" value="23:00" />
+      <select id="selPowerAfter" class="inp-sel">
+        <option value="none">After: Nothing</option>
+        <option value="open_folder">After: Open Folder</option>
+        <option value="sleep">After: Sleep PC</option>
+        <option value="shutdown">After: Shutdown PC</option>
+      </select>
+    </div>
+
+    <!-- Row 3: Slim Job Readout Strip -->
+    <div class="job-meta-strip">
+      <span class="dim">Slate</span> <span id="lblSlate">off</span>
+      <span class="meta-dot">·</span>
+      <span class="dim">Framerange</span> <span id="lblFramerange">-</span>
+      <span class="meta-dot">·</span>
+      <span class="dim">Processes</span> <span id="lblProcesses">4</span>
+      <span class="meta-dot">·</span>
+      <span class="dim">Threads</span> <span id="lblThreads">8</span>
+      <span class="meta-dot">·</span>
+      <span class="dim">Cache</span> <span id="lblCache">21 GB</span>
+      <span class="meta-dot">·</span>
+      <span class="dim">Chunk</span> <span id="lblChunk">10</span>
+      <span id="lblBanner" class="banner hidden"></span>
+    </div>
+
+    <!-- Row 4: 8 Summary Tiles (6 single + 1 TwoTiles) -->
+    <div class="tiles-8">
+      <div class="tile"><div class="tile-lbl">Frames</div><div id="tFrames" class="tile-val">0 / 0</div><div id="tFramesSub" class="tile-sub">0 % · 0 rendering</div></div>
+      <div class="tile"><div class="tile-lbl">Elapsed</div><div id="tElapsed" class="tile-val">—</div><div class="tile-sub"></div></div>
+      <div class="tile"><div class="tile-lbl">Remaining</div><div id="tEta" class="tile-val">—</div><div class="tile-sub"></div></div>
+      <div class="tile"><div class="tile-lbl">Speed</div><div id="tSpeed" class="tile-val">—</div><div class="tile-sub"></div></div>
+      <div class="tile full-only"><div class="tile-lbl">Frame time</div><div id="tAvg" class="tile-val">—</div><div class="tile-sub"></div></div>
+      <div class="tile full-only"><div class="tile-lbl">Nuke processes</div><div id="tWorkers" class="tile-val">0 / 0</div><div id="tWorkersSub" class="tile-sub">0 rendering</div></div>
+      <div class="tile two-tiles full-only">
+        <div><div class="tile-lbl">Check frames</div><div id="tCheckFrames" class="tile-val">—</div><div id="tCheckFramesSub" class="tile-sub">0 checked</div></div>
+        <div><div class="tile-lbl">Check pixels</div><div id="tCheckPixels" class="tile-val">—</div><div id="tCheckPixelsSub" class="tile-sub">0 checked</div></div>
+      </div>
+    </div>
+
+    <!-- Row 5: Full-Width FrameMap + Legend -->
+    <div class="framemap-wrap">
+      <canvas id="frameMapCanvas" height="26"></canvas>
+      <div class="legend">
+        <span><i class="sq" style="background:var(--border-strong)"></i> queued</span>
+        <span><i class="sq" style="background:var(--accent-primary)"></i> rendering</span>
+        <span><i class="sq" style="background:var(--success)"></i> done</span>
+        <span><i class="sq" style="background:#3E7B7A"></i> on disk, skipped</span>
+        <span><i class="sq" style="background:var(--warning)"></i> suspiciously small</span>
+        <span><i class="sq" style="background:var(--danger)"></i> failed / broken</span>
+      </div>
+    </div>
+
+    <!-- Compact Live System & CPU Threads Strip (shown only in Compact Mode) -->
+    <div id="compactSysStrip" class="compact-sys-strip hidden">
+      <span id="compactSysLabel" class="dim">CPU 0% · RAM 0/0 GB · GPU 0%</span>
+      <div id="compactCoreGrid" class="core-grid grow"></div>
+    </div>
+
+    <!-- Row 6: 3-Pane Splitter (Left 37% | Right 63%: Top 45% / Bottom 55%) -->
+    <div id="mainThreePanes" class="three-panes">
+      <!-- LEFT PANE -->
+      <div id="leftPane" class="pane-col">
+        <div class="tab-bar" data-group="left">
+          <button class="tab active" data-pane="left-output">Output</button>
+          <button class="tab" data-pane="left-chunks">Chunks</button>
+          <button class="tab" data-pane="left-details">Details</button>
+          <button class="tab" data-pane="left-color">Color</button>
+          <button class="tab" data-pane="left-farm">Farm</button>
+          <button id="btnTabSettingsCompact" class="tab compact-only" data-pane="left-settings" title="Settings">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:middle">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+          </button>
+        </div>
+        <div class="tab-body">
+          <!-- Output -->
+          <div id="left-output" class="pane active">
+            <div id="previewBox" class="preview-box">
+              <canvas id="previewCanvas"></canvas>
+              <div id="abWipeLine" class="ab-wipe-line hidden"></div>
+              <div id="previewPlaceholder" class="preview-ph">Click a frame to see it</div>
+            </div>
+            <div class="player-bar">
+              <button id="btnPrevFrame" class="btn-tool" title="Previous frame">⏮</button>
+              <button id="btnPlayFrame" class="btn-tool" title="Play / Pause">▶</button>
+              <button id="btnNextFrame" class="btn-tool" title="Next frame">⏭</button>
+              <select id="selChannel" class="inp-sel" title="Channel View"><option value="rgb">RGB</option><option value="r">R</option><option value="g">G</option><option value="b">B</option><option value="a">Alpha</option><option value="luma">Luma</option></select>
+              <button id="btnAbWipe" class="btn btn-sm" title="Toggle A/B Wipe Compare">A/B</button>
+              <button id="btnPickB" class="btn btn-sm">Pick B…</button>
+              <button id="btnExportMp4" class="btn btn-sm">MP4</button>
+              <input id="frameSlider" type="range" min="0" max="0" value="0" class="slider-grow" />
+              <span id="lblFrameNum" class="dim" style="min-width:34px;text-align:right"></span>
+              <button id="btnBigPreview" class="btn-tool" title="Big Preview (Esc goes back)">⛶</button>
+            </div>
+            <div class="bar-row">
+              <select id="selOutFilter" class="inp-sel full-only">
+                <option value="all">All</option>
+                <option value="rendered">Rendered</option>
+                <option value="problems">Problems</option>
+              </select>
+              <button id="btnCheckFrames" class="btn btn-sm full-only">Check frames</button>
+              <button id="btnCheckPixels" class="btn btn-sm full-only">Check pixels</button>
+              <button id="btnOpenFolder" class="btn btn-sm">Open folder</button>
+              <button id="btnOpenRv" class="btn btn-sm btn-publish">OpenRV</button>
+              <button id="btnCopyPath" class="btn btn-sm">Copy path</button>
+              <button id="btnDeleteFrames" class="btn btn-sm full-only">Delete</button>
+            </div>
+            <div id="outSummary" class="dim full-only">0 frames · 0 checked · 0 missing · 0 broken · 0 suspiciously small · 0 B on disk</div>
+            <div class="table-wrap grow full-only">
+              <table>
+                <thead><tr><th>Frame</th><th>State</th><th>Chunk</th><th>Worker</th><th>Time</th><th>Size</th><th>Check frames</th><th>Check pixels</th></tr></thead>
+                <tbody id="framesBody"></tbody>
+              </table>
+            </div>
+            <div id="compactLogSplitter" class="compact-log-splitter hidden" title="Drag to resize Log panel"></div>
+            <div id="compactLogSlot" class="compact-log-slot hidden"></div>
+          </div>
+
+          <!-- Chunks -->
+          <div id="left-chunks" class="pane">
+            <div class="table-wrap grow">
+              <table>
+                <thead><tr><th>Chunk</th><th>Frames</th><th>Count</th><th>State</th><th>Process</th><th>Done</th><th>Time</th><th>s / frame</th><th>Note</th></tr></thead>
+                <tbody id="chunksBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Details -->
+          <div id="left-details" class="pane">
+            <div id="detailsHtml" class="details-box">Select a render to view details.</div>
+          </div>
+
+          <!-- Color -->
+          <div id="left-color" class="pane">
+            <div class="preview-box" style="min-height:180px">
+              <canvas id="colorPreviewCanvas"></canvas>
+              <div id="colorPreviewPh" class="preview-ph">Select a rendered frame in Output to preview color</div>
+            </div>
+            <fieldset class="group-box">
+              <legend>Color &amp; LUT</legend>
+              <div class="grid-2">
+                <span class="dim">Color space:</span>
+                <div class="bar-row"><select id="selColorSpace" class="inp-sel grow"><option value="srgb">sRGB (Standard)</option><option value="rec709">Nuke Default (Rec.709)</option><option value="aces">ACES (ACEScg → sRGB)</option></select><label class="chk-inline"><input id="chkColorBypass" type="checkbox" /> Bypass</label></div>
+                <span class="dim">Exposure (EV):</span>
+                <div class="bar-row"><input id="rngExposure" type="range" min="-40" max="40" value="0" class="grow" /><span id="lblExposure" style="width:34px">0.0</span><button id="btnExposureReset" class="btn btn-sm">0.0</button></div>
+                <span class="dim">LUT (.cube/.3dl):</span>
+                <div class="bar-row"><input id="inpLutPath" class="inp-txt grow" placeholder="Select a .cube LUT file…" /><button id="btnBrowseLut" class="btn btn-sm">Browse…</button><button id="btnClearLut" class="btn btn-sm">Clear</button></div>
+                <span class="dim">LUT options:</span>
+                <div class="bar-row"><label class="chk-inline"><input id="chkLutEnable" type="checkbox" /> Enable LUT</label><input id="rngLutStrength" type="range" min="0" max="100" value="100" class="grow" /><span id="lblLutStrength">100%</span></div>
+              </div>
+              <div class="dim" style="margin-top:6px">Native Pure-Rust OpenEXR &amp; 3D LUT active (zero numpy/OpenEXR install required).</div>
+            </fieldset>
+          </div>
+
+          <!-- Farm -->
+          <div id="left-farm" class="pane">
+            <div class="bar-row">
+              <button id="btnFarmMaster" class="btn btn-sm">Start Farm Master</button>
+              <button id="btnScanLan" class="btn btn-sm">Scan LAN</button>
+              <label class="chk-inline"><input id="chkBuiltinSlave" type="checkbox" /> Built-in Slave</label>
+              <label class="chk-inline" title="Pause slave when workstation is busy"><input id="chkSlaveIdleOnly" type="checkbox" /> Idle-Only</label>
+              <button id="btnCopyNodeCmd" class="btn btn-sm">Copy Node Command</button>
+              <span id="lblFarmStatus" class="dim spacer">Master offline</span>
+              <button id="btnInstallSlave" class="btn btn-sm btn-outline-blue">Install Slave</button>
+            </div>
+            <div class="table-wrap grow">
+              <table>
+                <thead><tr><th>Use</th><th>Node</th><th>OS</th><th>IP</th><th>Nuke</th><th>CPU / RAM</th><th>State</th><th>Source</th></tr></thead>
+                <tbody id="farmBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Compact Settings slot (moves #rbot-settings here in Compact Mode) -->
+          <div id="left-settings" class="pane scroll-y"></div>
+        </div>
+      </div>
+
+      <div id="hSplitter" class="splitter-h"></div>
+
+      <!-- RIGHT PANE -->
+      <div id="rightPane" class="pane-col">
+        <!-- RIGHT TOP: Workers / Log -->
+        <div id="rightTopPane" class="pane-sub">
+          <div class="tab-bar" data-group="rtop">
+            <button class="tab active" data-pane="rtop-workers">Workers</button>
+            <button class="tab" data-pane="rtop-log">Log</button>
+          </div>
+          <div class="tab-body">
+            <div id="rtop-workers" class="pane active">
+              <div class="gantt-wrap">
+                <canvas id="ganttCanvas"></canvas>
+                <div id="ganttPh" class="preview-ph">Workers appear here when a render starts</div>
+              </div>
+            </div>
+            <div id="rtop-log" class="pane">
+              <div class="bar-row">
+                <select id="selLogFilter" class="inp-sel"><option value="all">All</option><option value="app">RENDER+ only</option><option value="err">Errors and warnings</option></select>
+                <button id="btnOpenLogDir" class="btn btn-sm">Open log folder</button>
+              </div>
+              <pre id="workerLogBox" class="log-box grow"></pre>
+            </div>
+          </div>
+        </div>
+
+        <div id="vSplitter" class="splitter-v"></div>
+
+        <!-- RIGHT BOTTOM: System / Job / Settings / Manuals / INFO -->
+        <div id="rightBottomPane" class="pane-sub">
+          <div class="tab-bar" data-group="rbot">
+            <button class="tab active" data-pane="rbot-system">System</button>
+            <button class="tab" data-pane="rbot-job">Job</button>
+            <button class="tab" data-pane="rbot-settings">Settings</button>
+            <button class="tab" data-pane="rbot-manuals">Manuals</button>
+            <button class="tab" data-pane="rbot-info">INFO</button>
+          </div>
+          <div class="tab-body">
+            <!-- System -->
+            <div id="rbot-system" class="pane active">
+              <div class="wave-strip">
+                <div class="wave-card">
+                  <div class="wave-top"><span><i class="dot" style="background:#38BDF8"></i>CPU</span><span class="dim">100%</span></div>
+                  <div id="sCpu" class="wave-val">0<span class="wave-unit">%</span></div>
+                  <div id="sCpuSub" class="wave-sub">0.00 GHz · 0 °C · 0 W</div>
+                  <canvas id="wvCpu" class="wave-cv"></canvas>
+                </div>
+                <div class="wave-card">
+                  <div class="wave-top"><span><i class="dot" style="background:#A78BFA"></i>Memory</span><span id="sRamMax" class="dim">0 GB</span></div>
+                  <div id="sRam" class="wave-val">0.0<span class="wave-unit"> / 0 GB</span></div>
+                  <div id="sRamSub" class="wave-sub">0%</div>
+                  <canvas id="wvRam" class="wave-cv"></canvas>
+                </div>
+                <div class="wave-card">
+                  <div class="wave-top"><span><i class="dot" style="background:#F59E0B"></i>Disk</span><span class="dim">50 MB/s</span></div>
+                  <div id="sDisk" class="wave-val">0.0<span class="wave-unit"> MB/s</span></div>
+                  <div id="sDiskSub" class="wave-sub">R: 0.0 · W: 0.0 MB/s</div>
+                  <canvas id="wvDisk" class="wave-cv"></canvas>
+                </div>
+                <div class="wave-card">
+                  <div class="wave-top"><span><i class="dot" style="background:#34D399"></i>Network</span><span class="dim">5 MB/s</span></div>
+                  <div id="sNet" class="wave-val">0.0<span class="wave-unit"> MB/s</span></div>
+                  <div id="sNetSub" class="wave-sub">R/S live</div>
+                  <canvas id="wvNet" class="wave-cv"></canvas>
+                </div>
+                <div class="wave-card">
+                  <div class="wave-top"><span><i class="dot" style="background:#F472B6"></i>GPU</span><span class="dim">100%</span></div>
+                  <div id="sGpu" class="wave-val">0<span class="wave-unit">%</span></div>
+                  <div id="sGpuSub" class="wave-sub">0 W · VRAM 0%</div>
+                  <canvas id="wvGpu" class="wave-cv"></canvas>
+                </div>
+              </div>
+              <div id="coreGridLabel" class="dim">CPU threads</div>
+              <div id="coreGrid" class="core-grid"></div>
+              <div class="table-wrap grow">
+                <table>
+                  <thead><tr><th>Process</th><th>Script</th><th>File</th><th>State</th><th>CPU</th><th>RAM</th><th>Cache</th><th>GPU</th><th>VRAM</th><th>Frames</th><th>Last frame</th><th>Avg frame</th><th>Uptime</th></tr></thead>
+                  <tbody id="sysProcBody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Job -->
+            <div id="rbot-job" class="pane scroll-y">
+              <div class="cards-2">
+                <div class="set-card">
+                  <h4>Job</h4>
+                  <div class="set-row"><span>Slate frame</span><input id="jSlate" type="checkbox" /></div>
+                  <div class="set-row"><span>Framerange</span><input id="jFramerange" class="inp-txt" /></div>
+                  <div class="set-row"><span>Test</span><div class="bar-row"><button id="btnTestScript" class="btn btn-sm">Test this script…</button><button id="btnSmartPlan" class="btn btn-sm">Apply Smart Hardware Plan</button></div></div>
+                  <div id="lblSmartPlan" class="dim"></div>
+                </div>
+                <div class="set-card">
+                  <h4>Processes and Chunks</h4>
+                  <div class="set-row"><span>Processes</span><input id="jWorkers" type="number" min="1" max="64" class="inp-num" value="4" /></div>
+                  <div class="set-row"><span>Threads</span><input id="jThreads" type="number" min="1" max="128" class="inp-num" value="8" /></div>
+                  <div class="set-row"><span>Cache (GB)</span><input id="jRam" type="number" min="1" max="512" class="inp-num" value="21" /></div>
+                  <div class="set-row"><span>Chunk</span><div class="bar-row"><button id="btnChunkAuto" class="btn btn-sm btn-primary">Auto</button><button id="btnChunkFixed" class="btn btn-sm">Fixed</button><input id="jChunk" type="number" min="1" max="10000" class="inp-num" value="10" /></div></div>
+                  <div class="set-row"><span>Smaller chunks at the end</span><input id="jAutoChunk" type="checkbox" checked /></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Settings -->
+            <div id="rbot-settings" class="pane scroll-y">
+              <div class="cards-2">
+                <!-- 0. Theme (HyperGlass #hg) -->
+                <div class="set-card" id="hgThemeCard">
+                  <h4>Theme · HyperGlass (#hg)</h4>
+                  <div class="bar-row" style="gap:4px">
+                    <button id="btnThemeStudio" class="btn btn-sm" type="button">Studio</button>
+                    <button id="btnThemeHgDark" class="btn btn-sm" type="button">HG Dark</button>
+                    <button id="btnThemeHgLight" class="btn btn-sm" type="button">HG Light</button>
+                    <button id="btnThemeSyncKitsu" class="btn btn-sm" type="button">Sync KITSU</button>
+                  </div>
+                  <div class="set-row"><span>Frost</span><input id="hgFrost" type="range" min="0" max="100" value="52" class="grow" /><span id="hgFrostVal" class="dim" style="width:28px;text-align:right">52</span></div>
+                  <div class="set-row"><span>Tint</span><input id="hgTint" type="range" min="0" max="100" value="50" class="grow" /><span id="hgTintVal" class="dim" style="width:28px;text-align:right">50</span></div>
+                  <div class="set-row"><span>Refraction</span><input id="hgRefraction" type="range" min="0" max="100" value="67" class="grow" /><span id="hgRefractionVal" class="dim" style="width:28px;text-align:right">67</span></div>
+                  <div class="set-row"><span>Saturation</span><input id="hgSaturation" type="range" min="0" max="100" value="62" class="grow" /><span id="hgSaturationVal" class="dim" style="width:28px;text-align:right">62</span></div>
+                  <div class="set-row"><span>Surface</span><input id="hgSurface" type="range" min="0" max="100" value="50" class="grow" /><span id="hgSurfaceVal" class="dim" style="width:28px;text-align:right">50</span></div>
+                  <hr class="set-sep" />
+                  <div class="set-row"><span>Flat Maximized (0 bezel bend)</span><input id="hgFlatMax" class="toggle" type="checkbox" /></div>
+                  <div class="set-row"><span>Freeze Behind (save CPU/GPU when unfocused)</span><input id="hgFreezeBehind" class="toggle" type="checkbox" /></div>
+                </div>
+
+                <!-- 1. General -->
+                <div class="set-card">
+                  <h4>General</h4>
+                  <div class="set-row"><span>Start render on open</span><input id="setAutoStart" class="toggle" type="checkbox" /></div>
+                  <div class="set-row"><span>Start next render when one ends</span><input id="setAutoNext" class="toggle" type="checkbox" checked /></div>
+                  <div class="set-row"><span>Clear Nuke cache without asking</span><input id="setClearAuto" class="toggle" type="checkbox" /></div>
+                  <div class="set-row"><span>Sound when a render ends</span><input id="setEndSound" class="toggle" type="checkbox" checked /></div>
+                  <hr class="set-sep" />
+                  <div class="set-row"><span>Check frames when a render ends</span><input id="setCheckFrames" class="toggle" type="checkbox" checked /></div>
+                  <div class="set-row"><span>Check pixels when a render ends</span><input id="setCheckPixels" class="toggle" type="checkbox" checked /></div>
+                  <div class="set-row"><span>Check pixels when a render opens</span><input id="setCheckOpen" class="toggle" type="checkbox" checked /></div>
+                  <hr class="set-sep" />
+                  <div class="set-row"><span>Max renders at once</span><input id="setMaxRenders" type="number" min="1" max="8" class="inp-num" value="3" /></div>
+                  <div class="set-row"><span>Show processes of all renders</span><input id="setShowAllWorkers" class="toggle" type="checkbox" checked /></div>
+                  <div class="set-row"><span>Dim other renders in Workers</span><input id="setDimOthers" class="toggle" type="checkbox" checked /></div>
+                  <div class="set-row"><span>Show render hooks in Workers</span><input id="setShowHooks" class="toggle" type="checkbox" checked /></div>
+                  <div class="set-row"><span>Delete old render logs</span><div class="bar-row"><input id="setLogCleanup" class="toggle" type="checkbox" checked /><input id="setLogDays" type="number" min="1" max="3650" class="inp-num" value="15" /><span class="dim">days</span></div></div>
+                  <div class="dim">Snapshots and logs in the log folder; rendered frames are never touched.</div>
+                  <div class="set-row"><span>Skip failed shot after</span><div class="bar-row"><input id="setSkipOnFail" class="toggle" type="checkbox" checked /><input id="setFailLimit" type="number" min="1" max="20" class="inp-num" value="3" /><span class="dim">fails</span></div></div>
+                  <div class="bar-row"><button id="btnCheckUpdates" class="btn btn-sm">Check for updates</button><span class="dim">RENDER+ 3.30</span></div>
+                  <div class="bar-row"><button id="btnResetSettings" class="btn btn-sm">Reset to defaults</button><button id="btnSaveSettings" class="btn btn-primary btn-sm">Save Settings</button><span id="lblSettingsSaved" class="dim"></span></div>
+                </div>
+
+                <!-- 2. Hardware & Acceleration -->
+                <div class="set-card">
+                  <h4>Hardware &amp; Acceleration</h4>
+                  <div class="set-row"><span>Staged GPU Ramp-Up</span><input id="setStagedGpu" class="toggle" type="checkbox" checked /></div>
+                  <div class="set-row"><span>VRAM safety headroom (%)</span><input id="setVramHeadroom" type="number" min="5" max="40" class="inp-num" value="15" /></div>
+                  <div class="set-row"><span>Sticky VRAM Cap</span><input id="setStickyVram" class="toggle" type="checkbox" checked /></div>
+                  <div class="set-row"><span>CPU Affinity</span><select id="setCpuAffinity" class="inp-sel"><option value="all_turbo">All Cores Turbo (Full P+E)</option><option value="p_cores">P-Cores First (Hybrid CPU)</option><option value="dedicated">Dedicated Core Slices</option><option value="auto">Auto (OS Default)</option></select></div>
+                  <div class="set-row"><span>Worker CPU priority</span><select id="setWorkerPrio" class="inp-sel"><option value="above_normal">Above Normal</option><option value="normal" selected>Normal</option><option value="below_normal">Below Normal</option></select></div>
+                  <div class="set-row"><span>Limit OFX/AI threads</span><input id="setLimitOmp" class="toggle" type="checkbox" checked /></div>
+                  <div class="set-row"><span>Clear GPU cache/chunk</span><input id="setSoftGpu" class="toggle" type="checkbox" checked /></div>
+                  <hr class="set-sep" />
+                  <div class="set-row"><span>Hardware Turbo Boost</span><input id="setTurbo" class="toggle" type="checkbox" /></div>
+                  <div class="set-row"><span>GPU Power Limit / Cutoff</span><div class="bar-row"><select id="setTurboW" class="inp-sel"><option value="0">Default</option><option value="500">500 W</option><option value="550">550 W</option><option value="600" selected>600 W (Max)</option></select><input id="setThermalCutoff" type="number" min="70" max="90" class="inp-num" value="83" /><span class="dim">°C</span></div></div>
+                  <div class="set-row"><span>Ultimate Plan &amp; Clock Lock</span><div class="bar-row"><input id="setTurboPlan" class="toggle" type="checkbox" checked /><input id="setTurboClock" class="toggle" type="checkbox" /></div></div>
+                  <div class="set-row"><span>Manual Turbo</span><div class="bar-row"><button id="btnApplyTurbo" class="btn btn-sm">Apply Turbo Now</button><button id="btnRestoreTurbo" class="btn btn-sm">Restore Idle</button></div></div>
+                  <div class="set-row"><span>Admin Turbo Helper</span><div class="bar-row"><button id="btnInstallTurboHelper" class="btn btn-sm">Install Silent Admin Helper</button><span id="lblTurboHelper" class="dim"></span></div></div>
+                </div>
+
+                <!-- 3. Performance and Optimization -->
+                <div class="set-card">
+                  <h4>Performance and Optimization</h4>
+                  <div class="set-row"><span>Use GPU</span><input id="setUseGpu" class="toggle" type="checkbox" checked /></div>
+                  <div class="dim">Kronos, ZDefocus, Denoise ... on the graphics card. Each process takes its own VRAM.</div>
+                  <div class="set-row"><span>Reload Nuke</span><select id="setFreshChunk" class="inp-sel"><option value="short">When memory is full</option><option value="always">After every chunk</option></select></div>
+                  <div class="set-row"><span>Reload after</span><select id="setReloadAfter" class="inp-sel"><option value="frame">Frame</option><option value="chunk">Chunk</option></select></div>
+                  <div class="set-row"><span>Reload Nuke at</span><div class="bar-row"><span class="dim">RAM</span><input id="setReloadRam" type="number" min="50" max="98" class="inp-num" value="95" /><span class="dim">VRAM</span><input id="setReloadVram" type="number" min="50" max="98" class="inp-num" value="95" /></div></div>
+                  <div class="set-row"><span>Reload Nuke after (s)</span><input id="setReloadHold" type="number" min="1" max="600" class="inp-num" value="10" /></div>
+                  <div class="set-row"><span>Kill at</span><div class="bar-row"><span class="dim">RAM</span><input id="setKillRam" type="number" min="50" max="99" class="inp-num" value="98" /><span class="dim">VRAM</span><input id="setKillVram" type="number" min="50" max="99" class="inp-num" value="98" /></div></div>
+                </div>
+
+                <!-- 4. Nuke & Live Hook -->
+                <div class="set-card">
+                  <h4>Nuke &amp; Live Hook</h4>
+                  <div class="set-row"><span>Nuke executable</span><div class="bar-row grow"><input id="setNukeExe" class="inp-txt grow" /><button id="btnDetectNuke" class="btn btn-sm">Auto-Detect…</button><button id="btnBrowseNuke" class="btn btn-sm">Browse…</button></div></div>
+                  <div class="set-row"><span>Nuke menu hook</span><div class="bar-row"><button id="btnInstallHook" class="btn btn-sm">Install Nuke Hook</button><span id="lblHookStatus" class="dim"></span></div></div>
+                  <div class="set-row"><span>Always on top</span><input id="setAlwaysTop" class="toggle" type="checkbox" /></div>
+                  <div class="set-row"><span>Popup when done</span><input id="setShowPopup" class="toggle" type="checkbox" checked /></div>
+                  <hr class="set-sep" />
+                  <div class="set-row"><span>Use NukeX (--nukex)</span><input id="setUseNukex" class="toggle" type="checkbox" /></div>
+                  <div class="set-row"><span>Proxy mode (-p)</span><input id="setProxy" class="toggle" type="checkbox" /></div>
+                  <div class="set-row"><span>Use Local File Cache</span><input id="setLocalFileCache" class="toggle" type="checkbox" checked /></div>
+                  <div class="set-row"><span>Auto-Update Localization</span><input id="setAutoLocalize" class="toggle" type="checkbox" /></div>
+                  <div class="set-row"><span>Local Cache (Win)</span><div class="bar-row grow"><input id="setCacheWin" class="inp-txt grow" placeholder="e.g. E:/~nukecache" /><button id="btnBrowseCacheWin" class="btn btn-sm">Browse…</button></div></div>
+                  <div class="set-row"><span>Local Cache (macOS)</span><div class="bar-row grow"><input id="setCacheMac" class="inp-txt grow" placeholder="/Volumes/Cache/nukecache" /><button id="btnBrowseCacheMac" class="btn btn-sm">Browse…</button></div></div>
+                  <div class="set-row"><span>Local Cache (Linux)</span><div class="bar-row grow"><input id="setCacheLinux" class="inp-txt grow" placeholder="/mnt/ssd/nukecache" /><button id="btnBrowseCacheLinux" class="btn btn-sm">Browse…</button></div></div>
+                  <div class="set-row"><span>Network Mounts</span><input id="setNetMounts" class="inp-txt grow" placeholder="/Volumes/NAS, /mnt/projects" /></div>
+                  <div class="set-row"><span>Cross-OS Path Maps</span><div class="bar-row grow"><textarea id="setPathMaps" class="inp-txt grow" rows="2" placeholder="win | mac | linux"></textarea><button id="btnSavePathMaps" class="btn btn-sm">Save Path Maps</button></div></div>
+                  <div class="set-row"><span>Auto Review MP4</span><div class="bar-row"><input id="setAutoMp4" class="toggle" type="checkbox" /><input id="setKitsuUploadMp4" class="toggle" type="checkbox" checked /></div></div>
+                  <hr class="set-sep" />
+                  <div class="set-row"><span>Telegram Notify</span><div class="bar-row grow"><input id="setTgToken" type="password" class="inp-txt grow" placeholder="Bot Token" /><input id="setTgChat" class="inp-txt" style="width:90px" placeholder="Chat ID" /></div></div>
+                  <div class="set-row"><span>Discord Webhook</span><div class="bar-row grow"><input id="setDiscordUrl" class="inp-txt grow" placeholder="Discord Webhook URL" /><button id="btnTestNotify" class="btn btn-sm">Test Notify</button></div></div>
+                  <div class="set-row"><span>Mobile Web Monitor</span><input id="setWebMon" class="toggle" type="checkbox" /></div>
+                  <div class="set-row"><span>GPU index</span><input id="setGpuIdx" type="number" min="0" max="15" class="inp-num" value="0" /></div>
+                  <hr class="set-sep" />
+                  <div class="set-row"><span>OpenRV executable</span><div class="bar-row grow"><input id="setOpenRv" class="inp-txt grow" /><button id="btnDetectRv" class="btn btn-sm">Auto-Detect…</button><button id="btnBrowseRv" class="btn btn-sm">Browse…</button></div></div>
+                  <div class="set-row"><span>Data Kitsu Tools</span><div class="bar-row grow"><input id="setKitsuDir" class="inp-txt grow" /><button id="btnBrowseKitsuDir" class="btn btn-sm">Browse…</button></div></div>
+                </div>
+
+                <!-- 5. Kitsu Auto-Update -->
+                <div class="set-card">
+                  <h4>Kitsu Auto-Update</h4>
+                  <div class="set-row"><span>Update Kitsu on done</span><input id="setKitsuAuto" class="toggle" type="checkbox" checked /></div>
+                  <div class="set-row"><span>Kitsu session</span><div class="bar-row"><button id="btnKitsuLogin" class="btn btn-sm">Kitsu Login / Project…</button><button id="btnTestKitsuUpdate" class="btn btn-sm">Test Kitsu Update</button><span id="lblKitsuSess" class="dim"></span></div></div>
+                  <div class="set-row"><span>Suffix *prep*</span><div class="bar-row"><input id="setPrepTask" class="inp-txt" style="width:110px" value="Prepare" /><select id="setPrepStatus" class="inp-sel" style="width:155px"><option value="__no_change__">No Change</option></select></div></div>
+                  <div class="set-row"><span>Suffix *comp*</span><div class="bar-row"><input id="setCompTask" class="inp-txt" style="width:110px" value="Compositing" /><select id="setCompStatus" class="inp-sel" style="width:155px"><option value="__no_change__">No Change</option></select></div></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Manuals -->
+            <div id="rbot-manuals" class="pane scroll-y">
+              <div class="set-card">
+                <h4>Manuals</h4>
+                <p class="dim">Every button and setting explained, as a PDF. Click a language to open it.</p>
+                <div id="manualsRow" class="bar-row"></div>
+              </div>
+            </div>
+
+            <!-- INFO -->
+            <div id="rbot-info" class="pane">
+              <div class="tab-bar" data-group="info" style="margin-bottom:4px">
+                <button class="tab active" data-pane="info-profile">Profile &amp; Donate</button>
+                <button class="tab" data-pane="info-changelog">Changelog</button>
+              </div>
+              <div class="tab-body" style="border:none;padding:0;background:transparent">
+                <div id="info-profile" class="pane active scroll-y">
+                  <div class="info-wrap">
+                    <div>
+                      <h2 style="margin:0;color:var(--accent-primary)">Thomas Thinh Vu</h2>
+                      <p class="dim" style="margin:2px 0 10px 0">VFX Compositor · RENDER+ 3.30 Edition | UI base from JanKanta (JKrender)</p>
+                      <p><b>ArtStation:</b> https://thomasvfx.artstation.com/</p>
+                      <p><b>LinkedIn:</b> https://www.linkedin.com/in/thinh-vu-376534106/</p>
+                      <p><b>Gmail:</b> thomasvuvfx@gmail.com</p>
+                      <p><b>BSC Wallet:</b> <code>0x5517244f04a4b769224f1489cd41d3b70171161d</code> <button id="btnCopyWallet" class="btn btn-sm">Copy</button></p>
+                    </div>
+                    <img src="assets/donate_qr.png" alt="Donate QR" class="qr-img" />
+                  </div>
+                </div>
+                <div id="info-changelog" class="pane scroll-y">
+                  <div id="changelogView" class="details-box" style="line-height:1.55">Loading changelog…</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- KitsuLoginDialog -->
+  <div id="kitsuLoginModal" class="modal hidden">
+    <div class="modal-card" style="width:440px">
+      <div class="modal-head"><h3>Kitsu Login / Project — RENDER+</h3><button class="btn btn-sm modal-close">✕</button></div>
+      <div class="set-row"><span>Kitsu URL</span><input id="klUrl" class="inp-txt grow" placeholder="https://kitsu.studio.com" /></div>
+      <div class="set-row"><span>Email</span><input id="klEmail" class="inp-txt grow" placeholder="artist@studio.com" /></div>
+      <div class="set-row"><span>Password</span><input id="klPass" type="password" class="inp-txt grow" /></div>
+      <div class="set-row"><span>Project</span><select id="klProject" class="inp-sel grow"><option value="">(Connect first to load projects)</option></select></div>
+      <div id="klStatus" class="dim"></div>
+      <div class="bar-row" style="justify-content:flex-end">
+        <button id="klConnect" class="btn btn-sm">Connect &amp; Load Projects</button>
+        <button id="klSaveProj" class="btn btn-primary btn-sm">Save Project</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- LiveNukeSessionDialog -->
+  <div id="liveNukeModal" class="modal hidden">
+    <div class="modal-card" style="width:640px">
+      <div class="modal-head"><h3>Select Live Nuke Session — RENDER+</h3><button class="btn btn-sm modal-close">✕</button></div>
+      <div class="dim">Select a running Nuke GUI session to load its active script &amp; Write nodes:</div>
+      <div class="table-wrap" style="max-height:240px">
+        <table><thead><tr><th>Tier</th><th>PID</th><th>Exe</th><th>Script / Window Title</th></tr></thead><tbody id="liveNukeBody"></tbody></table>
+      </div>
+      <div class="bar-row" style="justify-content:flex-end">
+        <button class="btn btn-sm modal-close">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- WritePickerDialog -->
+  <div id="writeModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head"><h3>Add Render — RENDER+</h3><button class="btn btn-sm modal-close">✕</button></div>
+      <div id="writeScriptLbl" class="dim"></div>
+      <div id="writeMismatchBanner" class="warn-banner hidden"></div>
+      <div class="table-wrap" style="max-height:200px">
+        <table><thead><tr><th>Pick</th><th>Node</th><th>Type</th><th>Range</th><th>Output File</th></tr></thead><tbody id="writeBody"></tbody></table>
+      </div>
+      <div class="bar-row">
+        <span>Frame range:</span><input id="wpRange" class="inp-txt grow" />
+        <label class="chk-inline"><input id="wpNukex" type="checkbox" /> Use NukeX (--nukex)</label>
+        <label class="chk-inline"><input id="wpGpu" type="checkbox" checked /> Use GPU (--gpu)</label>
+        <label class="chk-inline"><input id="wpProxy" type="checkbox" /> Proxy (-p)</label>
+        <label class="chk-inline"><input id="wpSlate" type="checkbox" /> Slate</label>
+      </div>
+      <div class="bar-row" style="justify-content:flex-end">
+        <button id="wpAutoFix" class="btn btn-sm hidden">Auto-Fix Path</button>
+        <button id="wpAddQueue" class="btn">Add to Queue</button>
+        <button id="wpRenderNow" class="btn btn-primary">Render Now</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- BatchShotScannerDialog -->
+  <div id="batchModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head"><h3>Batch Shot Scanner — RENDER+</h3><button class="btn btn-sm modal-close">✕</button></div>
+      <div class="bar-row">
+        <input id="inpScanRoot" class="inp-txt grow" placeholder="Shot folder root..." />
+        <button id="btnBrowseScanRoot" class="btn btn-sm">Browse…</button>
+        <input id="inpScanSearch" class="inp-txt" placeholder="Search (e.g. R1,tom)..." />
+        <button id="btnBatchKitsuFilter" class="btn btn-sm">Filter Kitsu…</button>
+        <button id="btnBatchPasteList" class="btn btn-sm">Paste .nk List…</button>
+        <button id="btnRunBatchScan" class="btn btn-primary btn-sm">Scan</button>
+      </div>
+      <div id="lblKitsuFilterTag" class="dim"></div>
+      <div class="table-wrap" style="max-height:360px">
+        <table><thead><tr><th>Pick</th><th>Shot</th><th>Version</th><th>Script</th></tr></thead><tbody id="batchBody"></tbody></table>
+      </div>
+      <div class="bar-row" style="justify-content:flex-end">
+        <button id="btnBatchClear" class="btn btn-sm">Clear</button>
+        <span class="spacer"></span>
+        <button id="btnAddBatchQueue" class="btn">Add to Queue</button>
+        <button id="btnAddBatchRender" class="btn btn-primary">Add &amp; Render Now</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PasteNkListModal -->
+  <div id="pasteListModal" class="modal hidden">
+    <div class="modal-card" style="width:620px">
+      <div class="modal-head"><h3>Paste .nk File List — RENDER+</h3><button class="btn btn-sm modal-close">✕</button></div>
+      <div class="dim">Paste .nk script paths (one per line):</div>
+      <textarea id="txtPasteList" class="inp-txt" rows="10" placeholder="Y:/.../HHCC_SC18_090_Tom-comp_v01.nk&#10;Y:/.../HHCC_SC18_100_Tom-comp_v02.nk"></textarea>
+      <div class="bar-row" style="justify-content:flex-end">
+        <button class="btn btn-sm modal-close">Cancel</button>
+        <button id="btnCommitPasteList" class="btn btn-primary btn-sm">Load into Batch Shots</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- KitsuFilterDialog -->
+  <div id="kitsuFilterModal" class="modal hidden">
+    <div class="modal-card" style="width:480px">
+      <div class="modal-head"><h3>Filter Shots from Kitsu — RENDER+</h3><button class="btn btn-sm modal-close">✕</button></div>
+      <div class="set-row"><span>Project</span><select id="kfProject" class="inp-sel grow"></select></div>
+      <div class="set-row"><span>Task Type</span><select id="kfTaskType" class="inp-sel grow"></select></div>
+      <div class="set-row"><span>Assignee</span><select id="kfPerson" class="inp-sel grow"></select></div>
+      <div class="set-row" style="align-items:flex-start"><span>Statuses</span><div id="kfStatuses" class="bar-row grow" style="flex-wrap:wrap;max-height:110px;overflow:auto"></div></div>
+      <div class="bar-row" style="justify-content:flex-end">
+        <button id="kfClear" class="btn btn-sm">Clear Filter</button>
+        <button id="kfApply" class="btn btn-primary btn-sm">Apply Kitsu Filter</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- RenderFinishedPopup -->
+  <div id="doneModal" class="modal hidden">
+    <div class="modal-card" style="width:460px">
+      <div class="modal-head"><h3>Render Queue Finished — RENDER+</h3><button class="btn btn-sm modal-close">✕</button></div>
+      <div id="doneSummary" class="details-box" style="max-height:160px"></div>
+      <div class="bar-row" style="justify-content:flex-end">
+        <button id="doneRetryFailed" class="btn btn-sm hidden">Retry Failed</button>
+        <button id="doneOpenFolder" class="btn btn-sm">Open Folder</button>
+        <button id="doneOpenRv" class="btn btn-sm btn-publish">OpenRV</button>
+        <button class="btn btn-primary btn-sm modal-close">OK</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Fullscreen Big Preview Modal -->
+  <div id="bigPreviewModal" class="modal hidden">
+    <div class="modal-card" style="width:94vw;height:90vh">
+      <div class="modal-head"><h3 id="bigPreviewTitle">Preview (Esc to close)</h3><button class="btn btn-sm modal-close">✕</button></div>
+      <div class="preview-box grow" style="height:100%"><canvas id="bigPreviewCanvas"></canvas></div>
+    </div>
+  </div>
+
+  <!-- Command Palette (Ctrl+K) -->
+  <div id="cmdPaletteModal" class="modal hidden">
+    <div class="modal-card" style="width:520px">
+      <div class="modal-head"><h3>Command Palette (Ctrl+K)</h3><button class="btn btn-sm modal-close">✕</button></div>
+      <input id="inpCmdSearch" class="inp-txt" placeholder="Type command or shot name…" />
+      <div id="cmdList" class="table-wrap" style="max-height:280px;display:flex;flex-direction:column;gap:2px;padding:4px"></div>
+    </div>
+  </div>
+
+  <!-- Floating Context Menu -->
+  <div id="ctxMenu" class="ctx-menu hidden"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

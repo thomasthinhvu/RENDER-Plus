@@ -1,0 +1,626 @@
+<!-- ============ ОБЛОЖКА ============ -->
+<section class="cover">
+  <div class="hero">
+    <div style="font-size:11pt; letter-spacing:3px; color:#bbb; margin-bottom:6mm">РУКОВОДСТВО · ВЕРСИЯ 1.0</div>
+    <h1>RENDER<span>+</span></h1>
+    <p style="font-size:14pt; color:#ddd; max-width:150mm">Быстрый локальный рендер для Nuke. Рендер делится на части (чанки), которые одновременно считают несколько процессов Nuke. После рендера RENDER+ проверяет каждый кадр на диске.</p>
+    <div style="margin-top:8mm"><img src="shots/03_rendering_workers.png" style="width:100%; border-radius:6px; border:1px solid #000"></div>
+  </div>
+  <div>
+    <h3 style="margin-top:0">Содержание</h3>
+    <div class="toc">
+      <div><b>1</b>Как работает RENDER+</div>
+      <div><b>2</b>Установка и запуск из Nuke</div>
+      <div><b>3</b>Карта окна</div>
+      <div><b>4</b>Карточки рендеров и строка управления</div>
+      <div><b>5</b>Плитки и карта кадров</div>
+      <div><b>6</b>Панель Output: просмотр и кадры</div>
+      <div><b>7</b>Панели Chunks и Details</div>
+      <div><b>8</b>Панели Workers и Log</div>
+      <div><b>9</b>Панель System</div>
+<div><b>10</b>Вкладки Job и Settings</div>
+      <div><b>11</b>Как настроить рендер</div>
+      <div><b>12</b>Test this script</div>
+      <div><b>13</b>Контроль RAM и VRAM</div>
+      <div><b>14</b>Проверки, звуки, сбои, данные</div>
+      <div><b>15</b>Мышь и клавиши: шпаргалка</div>
+      <div><b>16</b>Если что-то не работает</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 1 ============ -->
+<section class="page" style="font-size:9.6pt">
+<h2>1  Как работает RENDER+</h2>
+<p>Обычный рендер в Nuke идёт в одном процессе, который кадр за кадром считает весь скрипт. Но один Nuke редко загружает все 32 потока процессора. Поэтому RENDER+ запускает <b>несколько процессов Nuke рядом</b>. Каждый <b>открывает скрипт только один раз</b>, а затем получает куски работы, так называемые <b>чанки</b>: например, 10 кадров подряд.</p>
+
+<svg viewBox="0 0 760 300" width="100%">
+  <defs><marker id="ar" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#888"/></marker></defs>
+  <rect x="10" y="110" width="120" height="80" rx="8" fill="#282828"/>
+  <text x="70" y="143" fill="#fff" font-size="15" font-weight="700" text-anchor="middle">Nuke</text>
+  <text x="70" y="163" fill="#bbb" font-size="11" text-anchor="middle">выбранные Write</text>
+  <text x="70" y="178" fill="#f7931e" font-size="11" text-anchor="middle">Ctrl+Alt+R</text>
+  <line x1="130" y1="150" x2="178" y2="150" stroke="#888" stroke-width="2" marker-end="url(#ar)"/>
+  <rect x="180" y="80" width="150" height="140" rx="8" fill="#f7931e"/>
+  <text x="255" y="118" fill="#111" font-size="16" font-weight="700" text-anchor="middle">RENDER+</text>
+  <text x="255" y="140" fill="#111" font-size="11" text-anchor="middle">снимок скрипта</text>
+  <text x="255" y="156" fill="#111" font-size="11" text-anchor="middle">делит кадры</text>
+  <text x="255" y="172" fill="#111" font-size="11" text-anchor="middle">на чанки</text>
+  <text x="255" y="196" fill="#111" font-size="11" text-anchor="middle">следит за RAM и VRAM</text>
+  <g font-size="11">
+    <g transform="translate(380,20)"><rect width="170" height="34" rx="5" fill="#3b3b3b"/><rect x="60" y="7" width="40" height="20" rx="3" fill="#7fae58"/><rect x="104" y="7" width="40" height="20" rx="3" fill="#f7931e"/><text x="10" y="22" fill="#fff">W01</text></g>
+    <g transform="translate(380,62)"><rect width="170" height="34" rx="5" fill="#3b3b3b"/><rect x="60" y="7" width="40" height="20" rx="3" fill="#7fae58"/><rect x="104" y="7" width="40" height="20" rx="3" fill="#f7931e"/><text x="10" y="22" fill="#fff">W02</text></g>
+    <g transform="translate(380,104)"><rect width="170" height="34" rx="5" fill="#3b3b3b"/><rect x="60" y="7" width="40" height="20" rx="3" fill="#7fae58"/><rect x="104" y="7" width="40" height="20" rx="3" fill="#f7931e"/><text x="10" y="22" fill="#fff">W03</text></g>
+    <g transform="translate(380,146)"><rect width="170" height="34" rx="5" fill="#3b3b3b"/><rect x="60" y="7" width="40" height="20" rx="3" fill="#7fae58"/><rect x="104" y="7" width="40" height="20" rx="3" fill="#f7931e"/><text x="10" y="22" fill="#fff">W04</text></g>
+    <text x="465" y="205" fill="#666" text-anchor="middle">… до W08 (Processes)</text>
+    <text x="465" y="225" fill="#666" text-anchor="middle">у каждого Threads и Cache</text>
+  </g>
+  <g stroke="#888" stroke-width="1.6" marker-end="url(#ar)"><line x1="330" y1="130" x2="378" y2="37"/><line x1="330" y1="140" x2="378" y2="79"/><line x1="330" y1="155" x2="378" y2="121"/><line x1="330" y1="165" x2="378" y2="163"/></g>
+  <line x1="552" y1="110" x2="598" y2="110" stroke="#888" stroke-width="2" marker-end="url(#ar)"/>
+  <rect x="600" y="60" width="150" height="100" rx="8" fill="#fff" stroke="#7fae58" stroke-width="2"/>
+  <text x="675" y="88" font-size="14" font-weight="700" text-anchor="middle">Диск</text>
+  <text x="675" y="108" font-size="11" text-anchor="middle" fill="#444">кадры записываются,</text>
+  <text x="675" y="124" font-size="11" text-anchor="middle" fill="#444">их пока никто не читает</text>
+  <text x="675" y="146" font-size="11" text-anchor="middle" fill="#7fae58" font-weight="700">✔ готово</text>
+  <rect x="600" y="180" width="150" height="70" rx="8" fill="#fff" stroke="#5aa9e6" stroke-width="2"/>
+  <text x="675" y="205" font-size="12" font-weight="700" text-anchor="middle">После рендера</text>
+  <text x="675" y="224" font-size="11" text-anchor="middle" fill="#444">1. Check frames: файлы</text>
+  <text x="675" y="239" font-size="11" text-anchor="middle" fill="#444">2. Check pixels: NaN…</text>
+  <line x1="675" y1="160" x2="675" y2="178" stroke="#888" stroke-width="2" marker-end="url(#ar)"/>
+  <text x="10" y="282" font-size="12" fill="#333">К концу чанки становятся меньше, поэтому все процессы заканчивают примерно одновременно.</text>
+</svg>
+
+<h3>Три числа, от которых зависит скорость</h3>
+<div class="cols3">
+  <div class="card"><h4>Processes</h4>Сколько процессов Nuke работает одновременно (для всех рендеров вместе). Больше процессов делают больше за раз, но и занимают больше RAM и VRAM.</div>
+  <div class="card"><h4>Threads</h4>Сколько потоков процессора получает каждый процесс (Nuke <code>-m</code>). <b>Processes × Threads</b> должно давать примерно число потоков ПК (здесь 32).</div>
+  <div class="card"><h4>Cache</h4>Лимит кэша одного процесса в ГБ (Nuke <code>-c</code>). На деле процесс занимает больше. Сколько, показывает System › RAM.</div>
+</div>
+<div class="box">По умолчанию <b>8 процессов × 4 потока</b>. Тяжёлые композитинг-скрипты, которые один Nuke уже загружает сам (Defocus, Denoise), часто быстрее на <b>4 × 8</b> и занимают вдвое меньше RAM. Скриптам, у которых растёт VRAM, нужно меньше процессов. Что лучше для твоего скрипта, измерит <b>Test this script</b> (глава 12).</div>
+
+<h3>Где что хранится</h3>
+<table>
+<tr><th>Что</th><th>Где</th></tr>
+<tr><td>Настройки</td><td><code>~/.nuke/JKrender/settings/settings.json</code> (у каждого пользователя свои). Старые версии хранили их в <code>~/.jkrender</code>; JKrender сам переносит их при первом запуске.</td></tr>
+<tr><td>Логи рендеров</td><td><code>~/.nuke/JKrender/log/</code>: одна папка на рендер (снимок скрипта, job, лог каждого процесса Nuke и <code>report.json</code>). Старше 15 дней удаляются; копии скриптов неоткрытых рендеров через час упаковываются (.gz).</td></tr>
+<tr><td>Скачанные библиотеки</td><td><code>~/.nuke/JKrender/lib/</code>: numpy и OpenEXR (просмотр EXR) и ffmpeg (видео). Новая версия JKrender их не трогает.</td></tr>
+<tr><td>Результаты тестов</td><td><code>~/.nuke/JKrender/settings/test_results</code></td></tr>
+<tr><td>Отрендеренные кадры</td><td>Туда, куда их отправляет Write. RENDER+ никогда не удаляет их сам, только кнопкой Delete.</td></tr>
+</table>
+</section>
+
+<!-- ============ 2 ============ -->
+<section class="page tight dense" style="font-size:8.0pt">
+<h2>2  Установка и запуск из Nuke</h2>
+<div class="cols">
+<div>
+<h3>Установка (один раз)</h3>
+<p><span class="ni">1</span>Скопируй всю папку <code>RENDER+</code> в <code>%USERPROFILE%\.nuke\</code>. Папка может называться иначе (zip с GitHub даёт <code>RENDER+-main</code>): всегда переименуй её в <code>RENDER+</code>.</p>
+<p><span class="ni">2</span>Добавь в <code>~/.nuke/init.py</code> строку (при необходимости создай файл):</p>
+<p><code>nuke.pluginAddPath("./RENDER+")</code></p>
+<p><span class="ni">3</span>Перезапусти Nuke. При первом запуске RENDER+ одним вопросом спросит, скачать ли то, чего нет в Nuke:</p>
+<table class="small">
+<tr><th>Что</th><th>Размер</th><th>Для чего</th></tr>
+<tr><td>numpy и OpenEXR</td><td>около 15 МБ</td><td>просмотр EXR и проверка пикселей</td></tr>
+<tr><td>ffmpeg и ffprobe</td><td>около 77 МБ</td><td>проверка и воспроизведение видео (MOV, MP4, MXF)</td></tr>
+</table>
+<p>Скачивание идёт в фоне в <code>RENDER+/lib</code>; Nuke тем временем можно пользоваться. ffmpeg — это LGPL-сборка с <code>github.com/BtbN/FFmpeg-Builds</code>, проверенная по списку SHA-256 релиза. Он предлагается, только если на ПК его ещё нет: ffmpeg из PATH или из WinGet используется в первую очередь.</p>
+<p><b>Если откажешься</b>, рендер работает дальше, только без просмотра EXR или без проверки и воспроизведения видео. Вопрос появится снова, если удалить <code>lib/DECLINED</code> (numpy, OpenEXR) или <code>lib/DECLINED_FFMPEG</code> (ffmpeg) и перезапустить Nuke. Если скачать не удалось, Nuke напишет почему и как установить вручную (<code>winget install ffmpeg</code>).</p>
+<p class="small dim">Nuke 16 и новее открывают окно в собственном Python Nuke. В Nuke 13–15 есть только PySide2: установи Python 3.10 или новее и <code>pip install PySide6 psutil</code>, JKrender найдёт его сам (или задай <code>JKRENDER_PYTHON</code>). Windows, macOS и Linux. На macOS Mac не засыпает во время рендера, и App Nap его не замедляет, даже если окно JKrender скрыто.</p>
+<p class="small dim"><b>Новая версия:</b> RENDER+ предложит её при открытии (What's new, Update, Later) или через Settings › <span class="btn">Check for updates</span>; папки <code>lib</code>, <code>log</code> и <code>settings</code> остаются. Потом перезапусти Nuke.</p>
+</div>
+<div>
+<h3>Меню RENDER+ в Nuke</h3>
+<table>
+<tr><th>Пункт</th><th>Что делает</th></tr>
+<tr><td>Render Selected Write(s)<br><span class="kbd">Ctrl+Alt+R</span></td><td>Отправляет выбранные Write (или Group с Write внутри) в RENDER+. Каждый Write получает свою карточку. Если окно ещё не открыто, оно откроется.</td></tr>
+<tr><td>Open Renders Folder</td><td>Открывает папку с логами рендеров.</td></tr>
+</table>
+<p class="small">Если скрипт не сохранён, появится вопрос <i>Save it and render?</i>: рендерится сохранённая версия. Write, в пути которого нет номера кадра (<code>sh010.exr</code> вместо <code>sh010.####.exr</code>), отклоняется: каждый кадр перезаписывал бы один и тот же файл. Скрипты Nuke Non-commercial и Indie (<code>.nknc</code>, <code>.nkind</code>) рендерятся в том же режиме.</p>
+</div>
+</div>
+
+<h3>Что происходит после отправки</h3>
+<svg viewBox="0 0 760 110" width="100%">
+  <g font-size="11.5">
+    <rect x="0" y="20" width="170" height="70" rx="8" fill="#282828"/><text x="85" y="50" fill="#fff" text-anchor="middle" font-weight="700">Сохраняется снимок</text><text x="85" y="68" fill="#bbb" text-anchor="middle">копия скрипта на сейчас</text>
+    <rect x="195" y="20" width="170" height="70" rx="8" fill="#282828"/><text x="280" y="50" fill="#fff" text-anchor="middle" font-weight="700">Карточка в RENDER+</text><text x="280" y="68" fill="#bbb" text-anchor="middle">состояние Ready, ждёт</text>
+    <rect x="390" y="20" width="170" height="70" rx="8" fill="#f7931e"/><text x="475" y="50" fill="#111" text-anchor="middle" font-weight="700">Нажимаешь Render</text><text x="475" y="68" fill="#111" text-anchor="middle">вопрос о кэше Nuke</text>
+    <rect x="585" y="20" width="170" height="70" rx="8" fill="#7fae58"/><text x="670" y="50" fill="#111" text-anchor="middle" font-weight="700">Рендер идёт</text><text x="670" y="68" fill="#111" text-anchor="middle">в Nuke работаешь дальше</text>
+    <g fill="#999"><path d="M172,55 l18,0 l-6,-5 m6,5 l-6,5" stroke="#999" stroke-width="2" fill="none"/><path d="M367,55 l18,0 l-6,-5 m6,5 l-6,5" stroke="#999" stroke-width="2" fill="none"/><path d="M562,55 l18,0 l-6,-5 m6,5 l-6,5" stroke="#999" stroke-width="2" fill="none"/></g>
+  </g>
+</svg>
+<div class="box b"><b>Снимок (snapshot):</b> рендерится скрипт в том виде, каким он был при отправке. В Nuke можно сразу работать и сохранять дальше, идущий рендер это не затрагивает. Чтобы отрендерить изменённый скрипт, отправь его из Nuke ещё раз: новая отправка заменит старую карточку.</div>
+<div class="box"><b>Вопрос о кэше:</b> если открыт какой-то Nuke, Render спрашивает, очистить ли его буферы, кэш воспроизведения и кэш Blink, чтобы рендеру хватило памяти. Ответ по умолчанию <b>No</b>, рендер стартует в любом случае; Settings › <i>Clear Nuke cache without asking</i> очищает его без вопроса. Дисковый кэш не трогается.</div>
+</section>
+
+<!-- ============ 3 ============ -->
+<section class="page">
+<h2>3  Карта окна</h2>
+<p>Наверху карточки рендеров и строка управления, под ними числа и карта кадров. Остальное занимают три панели: слева <b>Output / Chunks / Details</b>, справа вверху <b>Workers / Log</b> и справа внизу <b>System / Job / Settings / Manuals / Donation / Author</b>. Границы между панелями можно перетаскивать.</p>
+<div class="shot" id="map">
+  <img src="shots/03_rendering_workers.png">
+  <div class="n" style="left:12.4%;top:2.4%">1</div>
+  <div class="n" style="left:87.3%;top:1.6%">2</div>
+  <div class="n" style="left:8.6%;top:9.8%">3</div>
+  <div class="n" style="left:34.2%;top:9.8%">4</div>
+  <div class="n" style="left:11.6%;top:14.2%">5</div>
+  <div class="n" style="left:0.8%;top:19.1%">6</div>
+  <div class="n" style="left:3.0%;top:30.0%">7</div>
+  <div class="n" style="left:24.0%;top:56.3%">8</div>
+  <div class="n" style="left:45.0%;top:24.2%">9</div>
+  <div class="n" style="left:45.0%;top:59.8%">10</div>
+</div>
+<div class="legend">
+  <div><span class="ni">1</span>Карточки рендеров: один Write (рендер) на карточку. Щелчок выбирает его.</div>
+  <div><span class="ni">2</span>Когда будут готовы все рендеры.</div>
+  <div><span class="ni">3</span>Render, Pause, Stop для выбранного рендера.</div>
+  <div><span class="ni">4</span>Slate, Framerange, Processes, Threads, Cache и Chunk этого рендера (только чтение).</div>
+  <div><span class="ni">5</span>Плитки с числами: кадры, время, скорость, процессы, проверки.</div>
+  <div><span class="ni">6</span>Карта кадров по чанкам. Щелчок по кадру показывает его.</div>
+  <div><span class="ni">7</span>Output: просмотр кадра с воспроизведением.</div>
+  <div><span class="ni">8</span>Output: фильтр, проверки, папка, удаление и список кадров.</div>
+  <div><span class="ni">9</span>Workers: временная шкала каждого процесса Nuke.</div>
+<div><span class="ni">10</span>System: нагрузка ПК и таблица процессов. Рядом вкладки Job, Settings, Manuals, Donation и Author.</div>
+</div>
+</section>
+
+<!-- ============ 4 ============ -->
+<section class="page tight" style="font-size:8.7pt">
+<h2>4  Карточки рендеров и строка управления</h2>
+<h3>Карточка рендера</h3>
+<p>Каждый отправленный Write — одна карточка: номер, имя скрипта, файл, который рендерит Write (<i>sh010_comp_v003.####.png</i>; подсказка показывает нод Write и полный путь), полоса прогресса и состояние (Ready, Waiting, Rendering, Paused, Checking output, afterRender hooks, Done, Failed, Stopped). <b>Клик</b> выбирает карточку, и всё окно показывает этот рендер. <b>Shift+клик</b> выбирает несколько карточек; Render, Pause и Stop тогда действуют на все, Render again и на готовые (спросит один раз за все). Крестик <b>×</b> закрывает рендер, кадры на диске остаются. <b>Красная карточка</b>: в рендере ошибка (не удался, Nuke не отрендерил кадр, битые кадры, ошибка Nuke, сбой render hook), даже во время рендера; что именно, скажет подсказка карточки. <b>Падение процесса Nuke карточку не красит</b>: чанк рендерится заново в новом Nuke, а подсказка карточки скажет, сколько раз Nuke упал. Процесс, закрытый из-за RAM или VRAM, тоже не ошибка.</p>
+<p>Рендеры делят один бюджет процессов. Рядом идут не больше, чем указано в Settings <i>Max renders at once</i> (по умолчанию 3); процессы делятся между ними (8 → 4 + 4 → 3 + 3 + 2). Видео (MOV, MP4…) получает свой отдельный процесс сверх этого и в Max renders не считается (глава 6). Номера карточек идут по месту: закроешь карточку — остальные снова пронумеруются с 1.</p>
+<h3>Карточка справа: ALL RENDERS DONE IN</h3>
+<p>Когда должны закончиться все идущие и ждущие рендеры при скорости, с которой ПК рендерит сейчас. Ниже: во сколько закончатся, сколько уже идут и сколько кадров осталось. Когда все пройдут, карточка показывает <b>ALL RENDERS TOOK</b>: сколько всё заняло.</p>
+
+<h3>Строка управления</h3>
+<table>
+<tr><th style="width:34mm">Элемент</th><th>Что делает</th></tr>
+<tr><td><span class="btn p">Render</span></td><td>Запускает выбранный рендер (или несколько выбранных). Кадры, которые уже в порядке на диске, пропускает. После Stop рендер продолжает с того места, где остановился (Resume). Если у рендера есть кадры на диске (готовый, остановленный или с кадрами из прошлого), он спрашивает: <b>Only missing</b> рендерит только недостающие или повреждённые кадры (остальные на карте тёмно-зелёные), <b>All frames again</b> рендерит всё заново, <b>Cancel</b> — ничего. После Stop прогона <i>All frames again</i> сначала предлагает <b>Go on (N left)</b>: рендерятся и кадры, до которых этот прогон не дошёл.</td></tr>
+<tr><td><span class="btn">Pause</span></td><td>Замораживает все процессы Nuke рендера посреди кадра (процессор освобождается, память остаётся занятой). Повторный щелчок продолжает.</td></tr>
+<tr><td><span class="btn">Stop</span></td><td>Останавливает рендер, завершает его процессы и удаляет недописанные кадры и временные файлы Nuke. Готовые кадры остаются.</td></tr>
+<tr><td>Slate</td><td>Номер слейта: кадр перед Framerange, когда слейт включён (вкладка Job).</td></tr>
+<tr><td>Framerange</td><td>Кадры этого рендера: диапазон из Nuke, если ты не изменил его во вкладке Job.</td></tr>
+<tr><td>Processes · Threads · Cache · Chunk</td><td>С чем идёт рендер. Меняется во вкладке Job › Processes and Chunks; число процессов и во время рендера, правой кнопкой в System.</td></tr>
+<tr><td>Цветная полоса</td><td>Результат рендера, см. ниже.</td></tr>
+</table>
+<h3>Цветная полоса с результатом</h3>
+<table>
+<tr><th style="width:34mm">Цвет</th><th>Что значит</th><th>Пример</th></tr>
+<tr><td><span class="sw" style="background:var(--gr)"></span>Зелёный</td><td>Готово, все кадры на диске и прошли проверку.</td><td class="small">Done in 2:06. All 97 frames are on disk and pass the check.</td></tr>
+<tr><td><span class="sw" style="background:var(--ye)"></span>Жёлтый</td><td>Готово, но что-то не проверено или выглядит подозрительно (кадры не проверены, подозрительно маленькие; слейт маленьким не считается).</td><td class="small">frames not checked · 2 suspiciously small</td></tr>
+<tr><td><span class="sw" style="background:var(--rd)"></span>Красный</td><td>Ошибка: рендер не удался, повреждённые кадры или Check pixels нашёл проблему (NaN, чёрный кадр…).</td><td class="small">2 broken frames · Output: Problems shows them</td></tr>
+<tr><td><span class="sw" style="background:#888"></span>Серый</td><td>Идёт: <i>Checking pixels…</i>, ожидание свободных процессов и т. п.</td><td class="small">Waiting: 1 render already uses the PC</td></tr>
+</table>
+</section>
+
+<!-- ============ 5 ============ -->
+<section class="page tight" style="font-size:9pt">
+<h2>5  Плитки и карта кадров</h2>
+<div class="shot"><img src="shots/c_tiles.png"></div>
+<table>
+<tr><th style="width:34mm">Плитка</th><th>Что показывает</th></tr>
+<tr><td>Frames</td><td>Готовые / все кадры рендера, проценты и сколько рендерится сейчас.</td></tr>
+<tr><td>Elapsed</td><td>Сколько идёт рендер (без пауз).</td></tr>
+<tr><td>Remaining</td><td>Оценка оставшегося времени при текущей скорости.</td></tr>
+<tr><td>Speed</td><td>Кадры в секунду и в минуту, все процессы вместе. Лучшее число для сравнения настроек.</td></tr>
+<tr><td>Frame time</td><td>Сколько длится один кадр в одном процессе и сколько кадров считается одновременно (× N at once).</td></tr>
+<tr><td>Nuke processes</td><td>Сколько процессов рендерит / сколько работает и сколько мест Processes занимают все рендеры. Видео сверху как <i>+ N for movies</i>; если открыты только видео, <i>N for movies</i>.</td></tr>
+<tr><td>Check frames</td><td>Проверка файлов: отсутствующие, пустые, обрезанные, нечитаемые и подозрительно маленькие кадры.</td></tr>
+<tr><td>Check pixels</td><td>Проверка пикселей в R, G и B (EXR, PNG, JPEG, TIFF, DPX): чёрные, пустые и одноцветные кадры, кадры, совпадающие с другим, и кадр, чей размер или битность отличаются от остальных. В EXR также NaN, inf и сжатие; его остальные слои (AOV, служебные пассы) не проверяются, а кадры только из них показывают <i>no RGB</i>. У видео вместо этих двух одна плитка, <b>Check video</b>: ok, check it, broken или checking, пока читаются его кадры.</td></tr>
+</table>
+
+<h3>Карта кадров</h3>
+<div class="shot"><img src="shots/c_map.png"></div>
+<p>Каждый прямоугольник — один кадр, сгруппированы по чанкам (C01, C02…). <b>Щелчок по кадру</b> открывает его в просмотре; его подсказка показывает состояние, процесс, время, проверки и секунды beforeFrameRender / afterFrameRender из Write. Цвета:</p>
+<p>
+<span class="sw" style="background:#4a4a4a"></span>ждёт (queued) &nbsp;
+<span class="sw" style="background:var(--or)"></span>рендерится &nbsp;
+<span class="sw" style="background:var(--gr)"></span>готово &nbsp;
+<span class="sw" style="background:#556b45"></span>на диске: пропущен (Only missing), или после All frames again пока старый кадр, пока не записан новый &nbsp;
+<span class="sw" style="background:var(--ye)"></span>подозрительно маленький &nbsp;
+<span class="sw" style="background:var(--rd)"></span>не удался / повреждён</p>
+<h3>Render again: всё или только недостающее</h3>
+<div class="cols"><div><div class="shot" style="max-width:80mm"><img src="shots/d3_render_again.png"></div></div>
+<div><p style="margin-top:0">Если у рендера есть кадры на диске и ты нажмёшь <b>Render again</b>, он спросит: <b>Only missing</b> (по умолчанию) рендерит только недостающие или повреждённые кадры; остальные пропускаются и на карте <b>тёмно-зелёные</b>. <b>All frames again</b> рендерит всё заново, <b>Cancel</b> — ничего. Фильм (MOV, MP4) не спрашивает: фильм — один файл и рендерится целиком. Если все кадры уже на диске и проходят проверку, ничего не рендерится, а Log пишет <i>Nothing to render</i>.</p>
+<p>Если через <b>Shift</b> выбрано несколько карточек, он спрашивает один раз за все (например, <i>27 of 27 frames of 3 renders…</i>). Кадры, которые были на диске уже при открытии или остались от прогона до Stop, тёмно-зелёные. В Output фильтр <b>Rendered</b> показывает тогда только кадры этого прогона, <b>All</b> — все.</p></div></div>
+</section>
+
+<!-- ============ 6 ============ -->
+<section class="page tight" style="font-size:8.7pt">
+<h2>6  Панель Output: просмотр и кадры</h2>
+<div class="cols">
+<div><div class="shot"><img src="shots/c_output.png"></div></div>
+<div>
+<h3 style="margin-top:0">Просмотр</h3>
+<ul style="padding-left:5mm; margin:0 0 2mm">
+<li><b>Колесо мыши</b>: масштаб, <b>перетаскивание</b> сдвигает изображение.</li>
+<li><b>Двойной щелчок</b>: возврат ко всему кадру. Если он уже целиком, просмотр разворачивается на все три панели; назад клавишей <span class="kbd">Esc</span>.</li>
+<li>EXR показывается в своём формате: bbox меньше формата стоит на своём месте на чёрном, overscan обрезается. Правый щелчок › <b>Show the whole format</b> выключено: просмотр заполняет один bbox.</li>
+<li><span class="kbd">Space</span> запускает и останавливает воспроизведение. Никогда не нажимает кнопку, поэтому не останавливает рендер.</li>
+</ul>
+<h3>Полоса под просмотром</h3>
+<p>Предыдущий кадр · <b>Play/Pause</b> (воспроизводит готовые кадры по кругу с fps скрипта) · следующий кадр · ползунок по всем кадрам · номер кадра · <b>развернуть</b> (просмотр на три панели, <span class="kbd">Esc</span> назад). Под полосой: путь, размер, разрешение, каналы и результаты проверок кадра.</p>
+</div>
+</div>
+<h3>Кнопки</h3>
+<table>
+<tr><th style="width:34mm">Элемент</th><th>Что делает</th></tr>
+<tr><td>Фильтр</td><td><b>All</b>: все кадры сразу: отрендеренные, пропущенные, повреждённые, <i>not on disk</i> и те, что ещё будут рендериться, а также кадры на диске вне Framerange. Остальные фильтры — его части: <b>Rendered</b>: только кадры этого прогона. <b>Problems</b>: ошибки, подозрительно маленькие кадры и находки проверки пикселей. <b>Framerange</b>: только кадры выбранного диапазона.</td></tr>
+<tr><td><span class="btn">Check frames</span></td><td>Заново проверяет файлы всех кадров: существует, не пустой, целый и читаемый, не намного меньше остальных. Кадр, которого ещё нет на диске, остаётся <i>not on disk</i> и не считается повреждённым.</td></tr>
+<tr><td><span class="btn">Check pixels</span></td><td>В фоне проверяет RGB каждого кадра (EXR, PNG, JPEG, TIFF, DPX): чёрные, пустые и одноцветные кадры, кадры, совпадающие с другим в любом месте последовательности, другой размер или битность; в EXR также NaN, inf и сжатие, но не остальные слои. Слейт, в точности совпадающий с первым кадром (на нём ничего нет), показывается красным <i>same as 1000</i>. Около 0,1 с на кадр 4K. Только сообщает, ничего не перерендеривает.</td></tr>
+<tr><td><span class="btn">Open folder</span></td><td>Открывает папку с результатом.</td></tr>
+<tr><td><span class="btn">Delete</span></td><td>Удаляет отрендеренные кадры с диска: все (по умолчанию) или заданный диапазон. Сначала спрашивает.</td></tr>
+</table>
+<h3>Список кадров</h3>
+<p>Столбцы: <b>Frame</b>, <b>State</b>, <b>Chunk</b>, <b>Worker</b> (какой процесс его считал), <b>Time</b>, <b>Size</b>, <b>Check frames</b>, <b>Check pixels</b>. С фильтром All все кадры в списке с самого начала, а их состояние меняется по ходу рендера. После <b>Render again</b> кадры не исчезают: они остаются как <i>on disk, queued again</i> со старым размером и временем (их можно смотреть и воспроизводить), пока новый рендер их не перезапишет. Кадры на диске вне выбранного Framerange остаются в списке с пометкой <i>not in Framerange</i>.</p>
+<div class="cols">
+<div class="menu"><img src="shots/m4_frame_menu.png" style="width:28%"></div>
+<div><b>Правая кнопка на кадре</b> (или на нескольких выбранных):<br>
+<b>Render this frame / batch</b>: перерендеривает только эти кадры (если рендер идёт, они добавляются в него).<br>
+<b>Delete this frame / batch</b>: удаляет их с диска (только когда рендер не идёт).</div>
+</div>
+</section>
+
+<!-- ============ 7 ============ -->
+<section class="page">
+<h2>7  Панели Chunks и Details</h2>
+<div class="cols">
+<div>
+<h3 style="margin-top:0">Chunks</h3>
+<div class="shot"><img src="shots/c_chunks.png"></div>
+<p>Одна строка на чанк: <b>Chunk</b> (C01…), <b>Frames</b> (диапазон), <b>Count</b>, <b>State</b>, <b>Process</b> (кто его считает), <b>Done</b>, <b>Time</b>, <b>s / frame</b> и <b>Note</b> (почему чанк повторялся, <i>try 2 of 3</i> и т. п.). Кадр, который не удался трижды, каждый раз в новом Nuke, бросается один, в собственном чанке; остаток его чанка рендерится дальше.</p>
+<div class="menu"><img src="shots/m3_chunk_menu.png" style="width:70%"></div>
+<p><b>Правая кнопка:</b> <b>Render again</b> (чанк заново), <b>Show process log</b> (лог процесса, который его считал), <b>Delete frames from chunk</b> (только когда рендер не идёт).</p>
+</div>
+<div>
+<h3 style="margin-top:0">Details</h3>
+<div class="shot"><img src="shots/c_details.png"></div>
+<p>Всё о рендере в одном месте: скрипт и его снимок, Write и выходные пути, формат, fps, диапазон, версия Nuke, с какими Processes × Threads × Cache он идёт, время и пути к логам. Пригодится, когда нужно точно знать, что рендерилось.</p>
+</div>
+</div>
+<div class="box b small" style="margin-top:3mm"><b>MOV / MP4 / MXF:</b> вместо списка кадров показан один файл видео с подробностями (кодек, профиль, fps, разрешение, таймкод, число кадров против настроек Write) и плеер с лупой. Кнопки <span class="btn">Check video</span>, <span class="btn">Open folder</span>, <span class="btn">Delete video</span>. После рендера ffmpeg читает и каждый кадр: чёрные, одноцветные и замёрзшие кадры (такие же, как предыдущий) — ошибка, красным, как у секвенции; заново из-за них ничего не рендерится. Видео нельзя разделить, поэтому его рендерит <b>один процесс со всеми потоками</b>. Этот процесс работает <b>сверх, рядом с местами Processes</b>: стартует сразу, даже когда идут другие рендеры, и секвенция рядом не теряет ни одного процесса. В Max renders at once не считается; у нескольких видео у каждого свой процесс. Когда рядом рендерится секвенция, процесс видео назван по местам (W09 при Processes 8), иначе он получает W01; в System у него своя строка. Ждёт он только тогда, когда память выше Reload Nuke at. Правила памяти закрывают его в самую последнюю очередь, потому что видео начиналось бы заново.</div>
+</section>
+
+<!-- ============ 8 ============ -->
+<section class="page tight" style="font-size:8.2pt">
+<h2>8  Панели Workers и Log</h2>
+<h3 style="margin-top:0">Workers: временная шкала процессов</h3>
+<div class="shot"><img src="shots/c_workers.png"></div>
+<p>Одна строка на процесс Nuke (W01–W08), время слева направо. <span class="sw" style="background:#626262"></span><b>серый</b>: Nuke стартует и открывает скрипт (в том числе при замене на свежий Nuke, с подписью <i>again: reload</i>). <span class="sw" style="background:var(--gr)"></span><b>зелёный</b>: готовые чанки (с номером чанка). <span class="sw" style="background:var(--or)"></span><b>оранжевый</b>: чанк, который рендерится сейчас. <span class="sw" style="background:#8f7fc4"></span><b>фиолетовый</b>: render hooks, beforeRender между загрузкой скрипта и первым чанком, afterRender после последнего чанка (Settings › <i>Show render hooks in Workers</i>). Чанки других рендеров приглушены (Settings › <i>Dim other renders in Workers</i>). Сразу видно, стоит ли процесс, перезапускается ли или долго открывает скрипт. Пустое время между двумя рендерами вырезается, а внутри рендера — отрезок от 30 с без единого процесса: остаётся лишь узкий промежуток, и рендеры сохраняют ширину. Оси времени нет; сколько длился чанк, скажет его подсказка.</p>
+<p><b>Правая кнопка на строке процесса</b> открывает то же меню, что и в панели System (глава 9).</p>
+
+<p><b>Наведение мыши на чанк</b> показывает его кадры и сколько из них отрендерено, чем чанк закончился (<i>every frame rendered</i>, <i>stopped after frame 1012 for a reload (VRAM over 95 %)</i>, <i>stopped mid-chunk: GPU frozen</i>, <i>Nuke crashed (exit code …)</i>) и что процесс сделал потом (<i>then: on to C07</i>, <i>closed: RAM 98 %</i>). Остаток прерванного чанка возвращается в очередь, и его доделывает другой процесс.</p>
+<h3>Log</h3>
+<div class="shot"><img src="shots/c_log.png"></div>
+<p>Сообщения RENDER+ и вывод каждого процесса Nuke со временем. Фильтр: <b>All</b>, <b>RENDER+ only</b> (только сообщения RENDER+), <b>Errors and warnings</b>. <span class="btn">Open log folder</span> открывает папку с логами этого рендера: снимок скрипта, <code>job.json</code> и <code>worker_NN.log</code> каждого процесса.</p>
+<div class="box">Каждый процесс сообщает в логе, через сколько он был готов, с разбивкой на <b>старт Nuke</b> и <b>открытие скрипта</b>. Если старт длится 15 с и больше, RENDER+ предупреждает. Медленный старт обычно связан с лицензией или стартовыми скриптами пайплайна, а не с самим скриптом.</div>
+<div class="box b">Log также пишет, сколько длились render hooks (<i>W01 ran the beforeRender hooks (2) in 0.31 s</i>, покадровые хуки Write суммируются в конце рендера), и предупреждает, когда несколько процессов ждали в один и тот же момент: обычно диск, и тогда больше процессов рендер не ускорят.</div>
+</section>
+
+<!-- ============ 9 ============ -->
+<section class="page">
+<h2>9  Панель System</h2>
+<div class="shot"><img src="shots/c_system.png"></div>
+<h3>Плитки и графики</h3>
+<p>Плитки одинаковой ширины, в порядке <b>CPU</b> (нагрузка и потоки), <b>RAM</b> (<i>X of Y GB – cache Z GB</i>: сколько занято и сколько из этого держит кэш Nuke; подсказка разбивает, сколько берут процессы Nuke и сколько остальной ПК), <b>GPU</b> (нагрузка карты), <b>VRAM</b> (память карты), <b>Disk write</b>, <b>Disk read</b> и <b>Network</b>. График <b>Load</b> показывает CPU, RAM, GPU и VRAM в %, график <b>Disk / network</b> — передачу в МБ/с. <b>CPU threads</b>: по столбику на поток процессора, видно, загружен ли весь ПК.</p>
+<h3>Таблица процессов</h3>
+<p>Одна строка на место из Processes, в том числе на пустое место, где процесс сейчас не работает (закрыт, ждёт память), плюс строка для каждого идущего видео. Когда открыты только видео — строка на видео.</p>
+<table>
+<tr><th style="width:30mm">Столбец</th><th>Значение</th></tr>
+<tr><td>Process</td><td>Номер процесса (W01…).</td></tr>
+<tr><td>Script · File</td><td>Скрипт, который рендерит процесс, и файл, который он пишет.</td></tr>
+<tr><td>State</td><td>Что процесс делает и что сделает дальше, например <i>busy → reload (VRAM over 95 %)</i>, <i>closed (GPU frozen)</i>, <i>wait: Reload at 85 % of VRAM</i>, <i>running afterRender hooks</i>. Все тексты — в таблице главы 13. Подсказка ждущего места говорит, чего именно оно ждёт.</td></tr>
+<tr><td>CPU</td><td>Сколько потоков процессора процесс реально загружает (из скольких).</td></tr>
+<tr><td>RAM · Cache</td><td>Реальная память процесса и его кэш Nuke против лимита.</td></tr>
+<tr><td>GPU · VRAM</td><td>Нагрузка видеокарты и VRAM этого процесса. Любая карта: NVIDIA, AMD или Intel Arc (в Linux NVIDIA и AMD).</td></tr>
+<tr><td>Frames · Avg frame · Last frame</td><td>Сколько кадров сделал, сколько они шли в среднем и последний.</td></tr>
+<tr><td>Script load</td><td>За сколько Nuke запустился и открыл скрипт.</td></tr>
+<tr><td>Uptime · Chunk · Chunks</td><td>Сколько работает, на каком чанке и сколько сделал.</td></tr>
+<tr><td>PID · Frame · Peak RAM</td><td>Скрытые столбцы: ID процесса в Windows, текущий кадр, максимум RAM.</td></tr>
+</table>
+</section>
+
+<section class="page">
+<div class="cols">
+<div><p><b>Клик по заголовку таблицы</b> открывает список столбцов: галочкой столбец показывается или скрывается, стрелками меняется порядок. Столбцы можно и перетаскивать за заголовок. Ширины и порядок сохраняются при закрытии окна.</p>
+<p><b>Правая кнопка на процессе</b> (в таблице или на строке в Workers) открывает меню справа. При нескольких идущих рендерах у <i>Add process to</i> есть подменю с выбором рендера.</p></div>
+<div class="menu" style="display:flex; gap:4mm; align-items:flex-start"><img src="shots/m2_columns_menu.png" style="height:62mm; width:auto"><img src="shots/m1_process_menu.png" style="height:30mm; width:auto"></div>
+</div>
+<table>
+<tr><th style="width:42mm">Пункт меню</th><th>Что делает</th></tr>
+<tr><td>Pause / Resume</td><td>Останавливает или продолжает только этот процесс.</td></tr>
+<tr><td>Close after this chunk</td><td>Процесс доделывает свой чанк и закрывается (State <i>busy → closes by me</i>, затем <i>closed by me</i>), даже приостановленный или уже закрывающийся из-за памяти. <b>Processes</b> уменьшается на 1 и так остаётся.</td></tr>
+<tr><td>Close</td><td>Закрывает процесс сразу. Его чанк возвращается в очередь. На его место потом может встать другой.</td></tr>
+<tr><td>Work on › render</td><td>Переводит процесс на другой идущий рендер (State <i>busy → move to</i> и имя Write), после кадра или чанка по Reload after.</td></tr>
+<tr><td>Add process</td><td>Запускает ещё один процесс (и кликом в пустое место таблицы). <b>Processes</b> увеличивается на 1 и так остаётся. Правила памяти действуют дальше.</td></tr>
+<tr><td>Start again · Remove process</td><td>У закрытого процесса: запускает его снова или удаляет (и пустое место без процесса). Удалённый не вернётся, а <b>Processes</b> уменьшится на 1.</td></tr>
+<tr><td>Show process log</td><td>Открывает лог этого процесса.</td></tr>
+</table>
+</section>
+
+<!-- ============ 10 ============ -->
+<section class="page tight" style="font-size:9.2pt">
+<h2>10  Вкладки Job и Settings: все настройки</h2>
+<p class="small dim">Настройки сохраняются сразу. У каждой есть подсказка, у важных — серая заметка под ними.</p>
+<div class="cols"><div><div class="shot"><img src="shots/02c_job_panel.png"></div></div>
+<div>
+<h3 style="margin-top:0">Вкладка Job: Job (рендер, выбранный сверху)</h3>
+<table>
+<tr><th style="width:30mm">Настройка</th><th>Что делает</th><th style="width:14mm">По умолч.</th></tr>
+<tr><td>Slate frame</td><td>Включено: каждый рендер дополнительно рендерит кадр слейта перед своим Framerange (1001-1020 → слейт 1000). Рядом с переключателем — номер слейта выбранного рендера.</td><td class="def">вкл.</td></tr>
+<tr><td>Framerange</td><td>Кадры рендера, например <code>1001-1100</code> или <code>1001-1010,1050</code>. У каждого рендера свой. Пустое поле возвращает диапазон из Nuke. Подтверждается Enter или кликом в другое место. Во время рендера заблокировано.</td><td class="def">из Nuke</td></tr>
+<tr><td>Test</td><td><span class="btn">Test this script…</span> измеряет настройки для этого ПК и показывает самую быструю (глава 12).</td><td class="def">—</td></tr>
+</table></div></div>
+<h3>Вкладка Job: Processes and Chunks (для всех рендеров)</h3>
+<table>
+<tr><th style="width:52mm">Настройка</th><th>Что делает</th><th style="width:16mm">По умолч.</th></tr>
+<tr><td>Processes</td><td>Процессы Nuke для всех рендеров вместе. У видео процесс сверх этого.</td><td class="def">8</td></tr>
+<tr><td>Threads</td><td>Потоки на процесс (<code>-m</code>).</td><td class="def">4</td></tr>
+<tr><td>Cache</td><td>Лимит кэша Nuke на процесс в ГБ (<code>-c</code>). Сколько процесс берёт на деле, видно в System › RAM. Слишком маленький кэш замедляет рендер: Nuke выбрасывает и пересчитывает.</td><td class="def">по RAM</td></tr>
+<tr><td>Chunk: Auto / Fixed</td><td><b>Auto</b>: около 4 чанков на процесс, не больше 10 кадров (46 кадров при 8 процессах → 2, 96 → 3, 320+ → 10). <b>Fixed</b>: размер справа. Действует на ещё не начатые чанки.</td><td class="def">Auto</td></tr>
+<tr><td>Smaller chunks at the end</td><td>К концу рендера чанки уменьшаются до отдельных кадров, так что все процессы заканчивают примерно одновременно.</td><td class="def">вкл.</td></tr>
+</table>
+<div class="box">Processes, Threads и Cache во время рендера заблокированы. Число процессов во время рендера меняется правой кнопкой в System (<i>Add process</i>, <i>Close after this chunk</i>, <i>Remove process</i>).</div>
+</section>
+
+<section class="page tight" style="font-size:8.7pt">
+<div class="shot"><img src="shots/02b_settings_panel.png"></div>
+<h3>Вкладка Settings: General</h3>
+<table>
+<tr><th style="width:52mm">Настройка</th><th>Что делает</th><th style="width:16mm">По умолч.</th></tr>
+<tr><td>Start render on open</td><td>Рендер начинается сразу после открытия окна, без нажатия Render.</td><td class="def">выкл.</td></tr>
+<tr><td>Start next render when one ends</td><td>Когда рендер закончится или не удастся, сам запускается следующий ещё не запущенный рендер по порядку карточек. Остановленный тобой рендер ничего не запускает.</td><td class="def">выкл.</td></tr>
+<tr><td>Clear Nuke cache without asking</td><td>Render каждый раз без вопроса очищает кэш открытых Nuke (буферы, кэш воспроизведения, кэш Blink). Выкл.: сначала спрашивает.</td><td class="def">выкл.</td></tr>
+<tr><td>Sound when a render ends</td><td>Звук по окончании рендера, когда пройдут включённые проверки. Другой звук при ошибке, битых кадрах или проблеме в пикселях. Остановленный рендер молчит.</td><td class="def">вкл.</td></tr>
+<tr><td>Check frames when a render ends</td><td>После рендера (и после Stop) один раз каждый отрендеренный кадр: есть ли, не пустой ли, целый и читаемый, не сильно ли меньше остальных. Выключено: битый кадр считается готовым, пока не нажмёшь Check frames.</td><td class="def">вкл.</td></tr>
+<tr><td>Check pixels when a render ends</td><td>Сразу после проверки кадров в фоне проверяет RGB всех кадров (чёрные, одноцветные, одинаковые, другой формат; в EXR NaN и inf; у видео чёрные, одноцветные и замёрзшие кадры). Только сообщает.</td><td class="def">вкл.</td></tr>
+<tr><td>Check pixels when a render opens</td><td>Та же проверка кадров, уже лежащих на диске, сразу при открытии рендера. Render её останавливает.</td><td class="def">вкл.</td></tr>
+<tr><td>Max renders at once</td><td><b>1</b>: рендеры идут друг за другом, следующий начинает загружаться, пока предыдущий доделывает последние чанки. <b>2–3</b>: идут рядом и делят процессы (в сумме не быстрее, но кадры каждого шота видны рано). Видео не считаются.</td><td class="def">3</td></tr>
+<tr><td>Show processes of all renders</td><td>Workers и System показывают процессы всех рендеров. Выключено: только выбранного.</td><td class="def">вкл.</td></tr>
+<tr><td>Dim other renders in Workers</td><td>На шкале времени светятся чанки выбранного рендера, остальные приглушены.</td><td class="def">вкл.</td></tr>
+<tr><td>Show render hooks in Workers</td><td>Хуки beforeRender и afterRender скрипта — фиолетовые блоки на шкале Workers. Выключено: не рисуются; они выполняются в любом случае, а Log их записывает.</td><td class="def">вкл.</td></tr>
+<tr><td>Delete old render logs</td><td>При открытии RENDER+ удаляет папки логов старше заданного числа дней. Кадры — никогда. Копии скриптов неоткрытых рендеров упаковываются (.gz, пятая часть размера) и распаковываются при следующем рендере.</td><td class="def">вкл., 15 дней</td></tr>
+</table>
+<p class="small dim"><span class="btn">Check for updates</span> сразу спрашивает GitHub о новейшей версии (RENDER+ спрашивает и при каждом запуске); более новая открывает окно обновления. <span class="btn">Reset to defaults</span> возвращает всё к значениям по умолчанию, включая столбцы таблиц.</p>
+</section>
+
+<section class="page" style="font-size:9.6pt">
+<h3>Вкладка Settings: Performance and Optimization</h3>
+<table>
+<tr><th style="width:52mm">Настройка</th><th>Что делает</th><th style="width:16mm">По умолч.</th></tr>
+<tr><td>Use GPU</td><td>Запускает Nuke с <code>--gpu</code>, чтобы GPU-ноды (Kronos, ZDefocus, Denoise…) считала видеокарта. У каждого процесса своя VRAM. Действует на процессы, запущенные с этого момента.</td><td class="def">вкл.</td></tr>
+<tr><td>Reload Nuke</td><td>Процесс закрывает Nuke и открывает скрипт в новом, с RAM и VRAM снова на старте; это стоит одной загрузки скрипта. <b>When memory is full</b>: когда RAM или VRAM в течение Reload Nuke after выше Reload Nuke at, и только процесс, держащий больше всех, по одному. <b>After every chunk</b>: каждый процесс после каждого чанка.</td><td class="def">When memory is full</td></tr>
+<tr><td>Reload after</td><td>Когда происходит перезагрузка из-за памяти. <b>Frame</b>: сразу после кадра, который процесс только что закончил и записал; остаток его чанка возвращается в очередь для других, ничего не теряется, и память свободна в пределах одного кадра. <b>Chunk</b>: после всего чанка; кадры чанка остаются в одном процессе (нода, читающая соседние кадры, найдёт их в кэше). Так же идут передача места другому рендеру, Work on и закрытие при полной памяти. After every chunk и Close after this chunk — всегда после чанка.</td><td class="def">Frame</td></tr>
+<tr><td>Reload Nuke at</td><td>RAM % и VRAM %. Если память в течение Reload Nuke after держится на этом значении или выше, процесс, который держит её больше всех, перезагружает Nuke. Закрытые места возвращаются только ниже него.</td><td class="def">RAM 95 %, VRAM 95 %</td></tr>
+<tr><td>Reload Nuke after</td><td>Сколько RAM или VRAM должна держаться на Reload Nuke at или выше, прежде чем процесс с наибольшей памятью перезагрузится (1–600 с). Короче — память возвращается раньше; дольше — меньше загрузок скрипта, когда память лишь касается порога.</td><td class="def">10 с</td></tr>
+<tr><td>Kill at</td><td>RAM % и VRAM %. Память почти полна: один процесс закрывается сразу, посреди кадра. Его недописанный кадр удаляется, а чанк возвращается в очередь. Никогда не ниже Reload Nuke at, поэтому перезагрузка всегда приходит первой. Понизь, если ПК зависает раньше.</td><td class="def">RAM 98 %, VRAM 98 %</td></tr>
+</table>
+<div class="box b small">Поля VRAM работают только с включённым Use GPU. RENDER+ следит за памятью всегда; выключить это нельзя. Глава 13 описывает все правила и времена.</div>
+<h3>Вкладки Manuals, Donation и Author</h3>
+<p><b>Manuals</b>: кнопка со значком для руководства на каждом языке; открывает PDF рядом с JKrender, а если его там нет — с GitHub. <b>Donation</b>: PayPal и Revolut рядом, у каждого QR-код для сканирования телефоном, чтобы поддержать автора, если JKrender экономит тебе время. <b>Author</b>: Jan Kanta с фото, ссылки на его сайт, LinkedIn и GitHub, и почему появился JKrender.</p>
+</section>
+
+<!-- ============ 11 ============ -->
+<section class="page">
+<h2>11  Как настроить рендер</h2>
+<p>Рекомендуемый порядок для нового или тяжёлого скрипта:</p>
+<svg viewBox="0 0 760 150" width="100%">
+  <g font-size="11.5">
+    <rect x="0" y="10" width="140" height="100" rx="10" fill="#282828"/><text x="70" y="40" fill="#f7931e" font-size="22" font-weight="700" text-anchor="middle">1</text><text x="70" y="64" fill="#fff" text-anchor="middle" font-weight="700">Отправь Write</text><text x="70" y="82" fill="#bbb" text-anchor="middle">Ctrl+Alt+R</text>
+    <rect x="155" y="10" width="140" height="100" rx="10" fill="#282828"/><text x="225" y="40" fill="#f7931e" font-size="22" font-weight="700" text-anchor="middle">2</text><text x="225" y="64" fill="#fff" text-anchor="middle" font-weight="700">Create tests</text><text x="225" y="82" fill="#bbb" text-anchor="middle">настройки по ПК</text>
+    <rect x="310" y="10" width="140" height="100" rx="10" fill="#282828"/><text x="380" y="40" fill="#f7931e" font-size="22" font-weight="700" text-anchor="middle">3</text><text x="380" y="64" fill="#fff" text-anchor="middle" font-weight="700">Запуск теста</text><text x="380" y="82" fill="#bbb" text-anchor="middle">Round 1 и Round 2</text>
+    <rect x="465" y="10" width="140" height="100" rx="10" fill="#282828"/><text x="535" y="40" fill="#f7931e" font-size="22" font-weight="700" text-anchor="middle">4</text><text x="535" y="64" fill="#fff" text-anchor="middle" font-weight="700">Use these settings</text><text x="535" y="82" fill="#bbb" text-anchor="middle">берёт зелёную строку</text>
+    <rect x="620" y="10" width="140" height="100" rx="10" fill="#f7931e"/><text x="690" y="40" fill="#111" font-size="22" font-weight="700" text-anchor="middle">5</text><text x="690" y="64" fill="#111" text-anchor="middle" font-weight="700">Render</text><text x="690" y="82" fill="#111" text-anchor="middle">и следи за System</text>
+  </g>
+  <text x="0" y="140" font-size="11" fill="#555">Шаги 2–4 — в окне Test this script. Лёгкие скрипты можно сразу на 8 × 4; тест окупается, если рендер займёт десятки минут.</text>
+</svg>
+
+<h3>Ориентиры (Ryzen 9950X, 32 потока, 94 ГБ RAM, RTX 3090 24 ГБ)</h3>
+<table>
+<tr><th>Тип скрипта</th><th>Processes × Threads</th><th>Почему</th><th>Измерено</th></tr>
+<tr><td>Лёгкий композ, кеинг, грейд</td><td><b>8 × 4</b></td><td>Один Nuke не загрузит все потоки, больше процессов — да.</td><td class="small">тестовый 4K-скрипт: 8 × 4 быстрее всех</td></tr>
+<tr><td>Тяжёлый композ (Defocus, Denoise, много слоёв)</td><td><b>4 × 8</b> или <b>2 × 16</b></td><td>Один процесс использует больше потоков. 8 процессов исчерпают RAM, процессы закрываются.</td><td class="small">тяжёлый композ: 4 × 8 с кэшем 12 ГБ 17 fr/min, 2 × 16 16 fr/min</td></tr>
+<tr><td>Скрипт, у которого растёт VRAM (GPU-ноды)</td><td><b>1–2 × 32/16</b></td><td>VRAM растёт с каждым кадром; больше процессов на карту не поместится.</td><td class="small">VRAM +1,7 ГБ на кадр → 1 × 32</td></tr>
+</table>
+
+<h3>Как понять, что настройка неудачная</h3>
+<div class="cols">
+<div class="card"><h4 style="color:var(--rd)">Мало памяти</h4>System › RAM у Reload Nuke at, в State <i>wait: Reload at … of RAM</i> или <i>closed (RAM 98 %)</i>, процессы закрываются и запускаются снова (серые блоки в Workers). <b>Решение:</b> меньше процессов с большим числом потоков или меньший Cache.</div>
+<div class="card"><h4 style="color:var(--rd)">Полная видеокарта</h4>VRAM у 95 %, в State часто <i>busy → reload (VRAM over 95 %)</i>, <i>closed (VRAM 98 %)</i> или <i>closed (GPU frozen)</i>. Если это повторяется, Log напишет, что меньше процессов с большим числом потоков может быть быстрее (сам ничего не меняет). <b>Решение:</b> меньше процессов (Test this script покажет сколько) или выключить Use GPU.</div>
+<div class="card"><h4 style="color:var(--or)">Простаивающий CPU</h4>CPU threads в основном пустые, а у RAM есть запас. <b>Решение:</b> добавь процесс (правая кнопка › Add process) или увеличь Threads.</div>
+<div class="card"><h4 style="color:var(--or)">Долгое открытие скрипта</h4>Серые блоки в Workers длинные, Script load высокий. При старте Nuke спорят за лицензии и стартовые скрипты. <b>Решение:</b> с более длинными чанками это меньше заметно; с самим скриптом обычно не связано.</div>
+</div>
+<div class="box g"><b>Лучшая мера — плитка Speed</b> (кадры в минуту). Сравнивай её между настройками на одном скрипте или доверь это <i>Test this script</i>.</div>
+</section>
+
+<!-- ============ 12 ============ -->
+<section class="page tight" style="font-size:7.9pt">
+<h2>12  Test this script</h2>
+<div class="shot"><img src="shots/11_test.png"></div>
+<p class="cap">Готовый тест: зелёная строка самая быстрая, оранжевая вторая. Winner test показывает, насколько дольше шёл тест с остальными, Winner Whole Shot — то же для всего шота.</p>
+<div class="cols">
+<div>
+<h3 style="margin-top:0">Кнопки наверху</h3>
+<p><span class="btn">Create tests</span> смотрит, какой это компьютер (строка под кнопками: CPU, ядра и потоки, у Intel производительные и энергоэффективные ядра, RAM, видеокарта), и создаёт <b>7 настроек</b> от 1 процесса со всеми потоками до стольких процессов, сколько выдержит ПК: каждому процессу не меньше 4 потоков и не меньше 4 ГБ кэша. На 32 потоках и 94 ГБ: 1×32, 2×16, 3×10, 4×8, 5×6, 6×5, 8×4. Свыше 64 потоков процесс получает не больше 64 (одна группа процессоров в Windows). Заменяет всё в таблице.</p>
+<p><span class="btn">Add test</span> добавляет свою настройку (Processes, Threads, Cache, Reload Nuke и Reload after), <span class="btn">Remove test</span> удаляет выбранные. <b>Правая кнопка</b> на строке: <b>Edit test</b>. Свои тесты запоминаются. Правило каждой настройки — в столбце <b>Reload Nuke Rule</b> сразу после Processes x threads: <i>memory full, frame</i>, <i>memory full, chunk</i> или <i>every chunk</i>.</p>
+<p><b>Cache</b> каждой настройки — RAM для Nuke (без резерва для Windows), делённая на число процессов, минус 4 ГБ, которые процесс берёт помимо кэша. Что сейчас запущено, не важно.</p>
+<p>Строка над таблицей говорит, сколько кадров берёт тест: <i>Round 1: 3 frames a process, Round 2: 8 a process, the same frames for every setup</i>.</p>
+</div>
+<div>
+<h3 style="margin-top:0">Как идёт тест</h3>
+<p>Кадры берутся из <b>6 мест по всему шоту</b> (от первого кадра до последнего), в каждом по несколько кадров подряд. <b>Все настройки в раунде рендерят одни и те же кадры.</b></p>
+<p><b>Round 1:</b> каждая настройка коротко, 3 кадра на процесс настройки с наибольшим числом процессов (24 кадра на 32 потоках), не больше 3 минут. <b>Round 2:</b> две самые быстрые (и любая в пределах 5 % от лучшей) ещё раз, с 8 кадрами на процесс настройки с наибольшим числом процессов (8 процессов → 64 кадра), не больше 6 минут. Так в тесте видны и растущая память, и Reload Nuke, а не только первые кадры. Настройка в 1,5× медленнее лучшей останавливается; после двух таких большие числа процессов пропускаются.</p>
+<p><b>Winner test</b>: насколько дольше шёл тест, чем у самой быстрой (те же кадры, со стартом Nuke). <b>Winner Whole Shot</b>: оценка всего шота = время теста + оставшиеся кадры со скоростью Frames / min. Старт оплачивается один раз, более медленная скорость — на каждом кадре, поэтому на длинном шоте разница растёт (например, тест +0:10, весь шот +0:43). Подсказка ячейки показывает оба времени.</p>
+<p><b>Frames / min</b> считается, когда процессы уже идут: старт Nuke и первый кадр каждого процесса не учитываются; в длинном рендере они бывают только раз. <b>Frames / s</b> — то же в секунду.</p>
+<p>Столбцы: <b>Reload Nuke Rule</b>, <b>Avg processes</b> (сколько процессов в среднем рендерило), <b>Round 1</b>, <b>Round 2</b> (время раунда, кадры, старт), <b>Frames / min</b>, <b>Frames / s</b>, <b>Frame</b>, <b>CPU / RAM / GPU / VRAM avg</b>, <b>Fell</b> (упавшие процессы), <b>Reloads</b> (сколько раз Nuke перезагружался), <b>Winner test</b>, <b>Winner Whole Shot</b>, <b>State</b>. Щелчок по заголовку сортирует, столбцы можно растягивать и перемещать.</p>
+<p><span class="btn">Use these settings</span> переносит зелёную строку в Job и Settings, вместе с Reload Nuke и Reload after. Кадры идут в тестовую папку и удаляются; hook knobs Write в тесте не запускаются, а afterRender — вовсе. Таблицы остаются в <code>~/.nuke/JKrender/settings/test_results</code>.</p>
+</div>
+</div>
+<div class="cols"><div><div class="shot" style="max-width:62mm"><img src="shots/d2_add_test.png"></div></div>
+<div><p class="small" style="margin-top:0">Окно <b>Add test</b> (и такое же <b>Edit test</b> по правой кнопке).</p>
+<div class="box">Во время теста ничего другого рендериться не должно: тест измерял бы два рендера, борющихся за ПК. Рядом с рендером тест не запустится.</div></div></div>
+</section>
+
+<!-- ============ 13 ============ -->
+<section class="page tight" style="font-size:8.8pt">
+<h2>13  Контроль RAM и VRAM</h2>
+<p>RENDER+ следит за памятью постоянно, чтобы Windows не начала свопить, а видеокарта не заполнилась. Правила общие: они не опираются ни на какое число для конкретного ПК или скрипта, только на проценты в Settings и на то, сколько процессы реально берут. Они действуют для каждого места, но всегда <b>по одному процессу</b>.</p>
+<svg viewBox="0 0 760 250" width="88%">
+  <rect x="40" y="16" width="60" height="200" rx="4" fill="#eee" stroke="#ccc"/>
+  <rect x="40" y="60" width="60" height="156" rx="4" fill="#7fae58" opacity=".35"/>
+  <line x1="30" y1="24" x2="110" y2="24" stroke="#d4503f" stroke-width="2.5"/><text x="114" y="28" font-size="10" fill="#d4503f" font-weight="700">Kill at 98 %</text>
+  <line x1="30" y1="34" x2="110" y2="34" stroke="#f7931e" stroke-width="2.5"/><text x="114" y="44" font-size="10" fill="#f7931e" font-weight="700">Reload Nuke at 95 %</text>
+  <line x1="30" y1="60" x2="110" y2="60" stroke="#7fae58" stroke-width="1.5" stroke-dasharray="4 3"/><text x="114" y="64" font-size="9.5" fill="#557a3a">возврат мест: ниже Reload at,</text><text x="114" y="76" font-size="9.5" fill="#557a3a">и должен поместиться ещё процесс</text>
+  <text x="70" y="234" font-size="11" text-anchor="middle">память</text>
+  <g font-size="10.3">
+    <rect x="260" y="4" width="500" height="44" rx="6" fill="#fbeaea"/><text x="272" y="21" font-weight="700">Kill at (98 %)</text><text x="272" y="38">Один процесс закрывается сразу, посреди кадра. Чанк — обратно в очередь.</text>
+    <rect x="260" y="54" width="500" height="44" rx="6" fill="#fdf1e2"/><text x="272" y="71" font-weight="700">Reload Nuke at (95 %) в течение Reload Nuke after (10 с)</text><text x="272" y="88">Процесс, держащий больше всех, перезагружает Nuke после кадра (или чанка).</text>
+    <rect x="260" y="104" width="500" height="44" rx="6" fill="#f6f6f7"/><text x="272" y="121" font-weight="700">GPU frozen (от 90 % VRAM)</text><text x="272" y="138">Процессы ждут карту и ничего не делают: закрывается последний запущенный.</text>
+    <rect x="260" y="154" width="500" height="44" rx="6" fill="#f6f6f7"/><text x="272" y="171" font-weight="700">Правило 1.3</text><text x="272" y="188">Место ждёт 5 с, память выше порога: процесс, выросший в 1,3×, перезагружается.</text>
+    <rect x="260" y="204" width="500" height="44" rx="6" fill="#eef5e8"/><text x="272" y="221" font-weight="700">Возврат мест</text><text x="272" y="238">Через 5 с после закрытия, память 5 с ниже порога, по одному месту.</text>
+  </g>
+</svg>
+<h3>Правила</h3>
+<table>
+<tr><th style="width:36mm">Правило</th><th>Когда</th><th>Что происходит</th></tr>
+<tr><td>Reload Nuke<br><span class="small dim">When memory is full</span></td><td>RAM или VRAM в течение Reload Nuke after (без настройки 10 с) на Reload Nuke at или выше (одного замера мало).</td><td>Только процесс, держащий больше всех того, чего не хватает, закрывается после кадра (Reload after: Frame) или чанка и открывает скрипт в новом Nuke. Тот стартует через 3 с, если память ниже порога возврата; иначе его место ждёт. Следующая перезагрузка — только когда новый Nuke отрендерит первый кадр, а память всё ещё высока. Последний работающий процесс стартует всегда.</td></tr>
+<tr><td>Reload Nuke<br><span class="small dim">After every chunk</span></td><td>После каждого чанка.</td><td>Каждый процесс перезагружает Nuke после каждого чанка. Не на последних чанках рендера: новому нечего было бы делать.</td></tr>
+<tr><td>Kill at</td><td>RAM или VRAM достигает Kill at.</td><td>Один процесс закрывается сразу. Если какие-то процессы ещё запускаются (без кадра), закрывается наименее загруженный из них: он ещё ничего не сделал. Иначе — тот, что держит больше всех, чтобы хватило закрыть один. Видео и процесс, запущенный вручную, — в последнюю очередь. VRAM Kill at пропускается, если закрытие не опустит карту ниже Kill at (VRAM держат другие программы); Log пишет это каждые 2 минуты.</td></tr>
+<tr><td>GPU frozen</td><td>VRAM от 90 % и все работающие процессы, кроме одного (минимум 2), без CPU 15 с и не меньше 2× времени кадра; или нет кадра 2,5× обычного времени кадра, минимум 45 с.</td><td>Nuke ждёт полную карту. Закрывается процесс, запущенный последним (видео — в последнюю очередь), его чанк возвращается в очередь. Следующее такое закрытие — не раньше чем через 15 с.</td></tr>
+<tr><td>Правило 1.3</td><td>Закрытое место 5 с ждёт память, а память всё ещё выше порога, ниже которого оно возвращается.</td><td>Процесс, держащий больше всех того, чего не хватает, перезагружается, если с первого чанка вырос не меньше чем в 1,3× (Nuke держит память, которая ему уже не нужна). Скрипт, которому память просто нужна, не трогается. Когда память ниже порога, место возвращается само и ничего не перезагружается.</td></tr>
+<tr><td>Возврат места</td><td>Через 5 с после закрытия; RAM и VRAM ниже порога возврата 5 с подряд.</td><td>Порог возврата — Reload Nuke at или ниже: Kill at минус один процесс наибольшего размера, какого процессы достигали в этом рендере (до тех пор Cache + 4 ГБ). Места возвращаются по одному: следующее — после первого кадра вернувшегося, пока память сдерживает места. Место, освобождённое закончившимся рендером или видео, возвращается сразу.</td></tr>
+</table>
+</section>
+
+<section class="page" style="font-size:9.3pt">
+<h3 style="margin-top:0">Все времена и пороги</h3>
+<table>
+<tr><th style="width:62mm">Что</th><th style="width:30mm">Значение</th><th>Где меняется</th></tr>
+<tr><td>Reload Nuke at (RAM, VRAM)</td><td>95 %, 95 %</td><td>Settings › Performance and Optimization</td></tr>
+<tr><td>Kill at (RAM, VRAM)</td><td>98 %, 98 %</td><td>Settings, никогда ниже Reload Nuke at</td></tr>
+<tr><td>Сколько память должна держаться выше Reload Nuke at</td><td>10 с</td><td>Settings › Reload Nuke after (1–600 с)</td></tr>
+<tr><td>Старт нового Nuke после перезагрузки</td><td>3 с</td><td>фиксировано</td></tr>
+<tr><td>Правило 1.3: ожидание места / рост процесса</td><td>5 с / 1,3×</td><td>фиксировано</td></tr>
+<tr><td>GPU frozen: от VRAM</td><td>90 %</td><td>фиксировано</td></tr>
+<tr><td>GPU frozen: без CPU</td><td>15 с и 2× время кадра</td><td>фиксировано</td></tr>
+<tr><td>GPU frozen: нет кадра</td><td>2,5× время кадра, мин. 45 с</td><td>фиксировано</td></tr>
+<tr><td>Между двумя закрытиями GPU frozen</td><td>15 с</td><td>фиксировано</td></tr>
+<tr><td>Возврат места: после закрытия / память свободна подряд</td><td>5 с / 5 с</td><td>фиксировано</td></tr>
+<tr><td>Интервал между запусками Nuke</td><td>0,3 с</td><td>фиксировано</td></tr>
+<tr><td>Попыток кадра, прежде чем его бросить</td><td>3 (каждая в новом Nuke, в каждом по 3 попытки)</td><td>фиксировано</td></tr>
+</table>
+</section>
+
+<section class="page" style="font-size:9.3pt">
+<h3>Тексты в столбце State</h3>
+<table class="small">
+<tr><th style="width:62mm">State</th><th>Что значит</th></tr>
+<tr><td>loading · idle · busy · paused</td><td>Nuke запускается и открывает скрипт · ждёт чанк · рендерит · на паузе.</td></tr>
+<tr><td>quitting</td><td>Nuke закрывается.</td></tr>
+<tr><td>running afterRender hooks</td><td>Выполняет хуки afterRender рендера, один раз в конце; потом закрывается.</td></tr>
+<tr><td>busy → reload (VRAM over 95 %)</td><td>Память в течение Reload Nuke after выше Reload Nuke at, и этот процесс держит больше всех: после кадра или чанка перезагрузит Nuke.</td></tr>
+<tr><td>busy → reload (1.3 rule)</td><td>Место ждёт память, а этот процесс вырос в 1,3×: перезагрузится.</td></tr>
+<tr><td>busy → reload</td><td>Reload Nuke: After every chunk.</td></tr>
+<tr><td>quitting → reload (1.3 rule)</td><td>Закрывается для перезагрузки, в скобках почему.</td></tr>
+<tr><td>busy → closes (RAM full) · (VRAM full)</td><td>Память сдерживает места: процесс закроется после кадра или чанка.</td></tr>
+<tr><td>busy → closes by me</td><td>Ты выбрал Close after this chunk.</td></tr>
+<tr><td>busy → move to Write2</td><td>Переходит на другой рендер (Work on, или его место получает рендер, начавшийся рядом).</td></tr>
+<tr><td>busy → another render</td><td>Его место получает другой рендер.</td></tr>
+<tr><td>closed (reload)</td><td>Закрыт для перезагрузки, новый Nuke сразу стартует.</td></tr>
+<tr><td>closed (RAM 98 %) · closed (VRAM 98 %)</td><td>Закрыт правилом Kill at.</td></tr>
+<tr><td>closed (GPU frozen)</td><td>Закрыт, потому что карта зависла.</td></tr>
+<tr><td>closed by me · closed</td><td>Закрыл ты · закрыт без причины со стороны RENDER+ (рендер закончился).</td></tr>
+<tr><td>wait: 5 s</td><td>Место может вернуться через 5 с.</td></tr>
+<tr><td>wait: Reload at 85 % of VRAM (2 starting)</td><td>Место вернётся, когда VRAM упадёт ниже 85 %; два процесса ещё разгоняются, и RENDER+ держит для них место.</td></tr>
+<tr><td>wait: VRAM ok, checking</td><td>Память ниже порога, проверяется, что она там продержится 5 с.</td></tr>
+<tr><td>wait: W03 1st frame</td><td>Ждёт, пока W03 отрендерит первый кадр, чтобы было видно, сколько берёт процесс.</td></tr>
+<tr><td>coming back</td><td>Место как раз запускается снова.</td></tr>
+</table>
+<div class="box small">Log записывает каждое ожидание: <i>A place waits for RAM: it comes back under 85 % (now 97 %…)</i>, <i>RAM 84 %: under 85 %, a place comes back once it stays there 5 s</i> и <i>The places waiting for RAM are back after 5:04, 7 s after it dropped under the mark</i>.</div>
+<div class="box b small"><b>Лимита VRAM на процесс не существует.</b> Cache (<code>-c</code>) ограничивает только RAM-кэш Nuke. Память видеокарты одного процесса ограничить нельзя: Windows этого не умеет, а настройка Blink cache в Nuke в рендере не действует (измерено). Поэтому RENDER+ управляет VRAM числом процессов и Reload Nuke.</div>
+</section>
+
+<!-- ============ 14 ============ -->
+<section class="page tight" style="font-size:8.6pt">
+<h2>14  Проверки, звуки, сбои и данные</h2>
+<h3>Проверка результата</h3>
+<div class="shot"><img src="shots/c_problems.png"></div>
+<p class="cap">Рендер с обрезанным кадром (1030) и чёрным кадром (1031), оба найдены вручную через Check frames и Check pixels: красная полоса, красные кадры на карте, фильтр Problems показывает только их.</p>
+<table>
+<tr><th style="width:40mm">Проверка</th><th>Когда</th><th>Что ищет</th></tr>
+<tr><td>Check frames</td><td>После рендера и после Stop (можно выключить) и кнопкой. Всегда при открытии рендера и перед Render.</td><td>Отсутствующие, пустые, обрезанные и нечитаемые файлы (EXR, PNG, JPEG, DPX), подозрительно маленькие кадры.</td></tr>
+<tr><td>Check pixels</td><td>После рендера, при открытии (можно выключить) и кнопкой.</td><td>R, G и B в EXR, PNG, JPEG, TIFF и DPX: чёрные, пустые и одноцветные кадры, кадры, совпадающие с другим, пустой слейт, другой размер и битность. В EXR также NaN, inf и сжатие; остальные слои не проверяются (кадр только из них: <i>no RGB</i>). Другие форматы: только одинаковые файлы.</td></tr>
+<tr><td>Movie check</td><td>Для MOV, MP4 и MXF, после рендера и кнопкой Check video.</td><td>Кодек, профиль, fps, разрешение, таймкод и число кадров по сравнению с настройками Write; при включённом Check pixels также чёрные, одноцветные и замёрзшие кадры (такие же, как предыдущий), как ошибка.</td></tr>
+</table>
+<h3>Звук после рендера</h3>
+<p>После рендера проверки идут в порядке <b>Check frames → Check pixels</b>; звук раздаётся, когда пройдут включённые (если обе выключены — сразу после рендера).</p>
+<p><b>Весёлый звук</b>: всё в порядке. <b>Звук ошибки</b>: рендер не удался, есть повреждённые кадры или проверка пикселей нашла проблему. Вручную остановленный рендер молчит.</p>
+<h3>Если упал процесс Nuke</h3>
+<p>Его недописанный кадр удаляется, а чанк возвращается в очередь. Кадр, который завершается ошибкой, пробуется снова в том же Nuke (если Nuke потом молчит и ничего не пишет, как при Write без каналов, сразу дальше), потом в новом Nuke, не больше 3 раз; только тогда бросается один этот кадр, а остаток чанка рендерится дальше. Из-за падения карточка не краснеет; её подсказка говорит, сколько раз Nuke упал. В Workers подсказка чанка говорит <i>Nuke crashed (exit code …)</i>.</p>
+</section>
+
+<section class="page" style="font-size:9.4pt">
+<h3>Render hooks пайплайна</h3>
+<p>Hook knobs у Write и то, что пайплайн добавляет через <code>nuke.addBeforeRender</code> / <code>nuke.addAfterRender</code>, выполняются так, будто весь диапазон рендерит один Nuke: <b>afterRender</b> один раз, когда все кадры на диске, в процессе, который отрендерил последний чанк (<code>nuke.thisNode()</code> — это Write); <b>beforeRender</b> один раз в каждом Nuke перед его первым кадром; <b>beforeFrameRender / afterFrameRender</b> на каждом кадре. Хук, который собирает что-то кадр за кадром, видит только кадры своего процесса. Хук со сбоем делает карточку красной; traceback — в логе процесса.</p>
+<h3>Если RENDER+ упадёт</h3>
+<p>Карточки вернутся при следующем открытии RENDER+ (например, со следующим рендером, отправленным из Nuke). То, что есть на диске, учитывается, а оставшиеся процессы Nuke завершаются. Рендер, который шёл, ждёт Render и затем дорендеривает недостающее. Если закрыть окно обычно, ничего не возвращается.</p>
+<h3>Данные рендера</h3>
+<p>Каждый рендер записывает в свою папку логов <code>report.json</code>: CPU, RAM и видеокарта этого ПК, настройки, скорость, пики памяти, закрытия из-за лимитов, старт Nuke, открытие скрипта и типы нод в скрипте. <b>В нём нет имён скриптов, путей и ошибок</b>; скрипт узнаётся только по ID, одинаковому во всех его версиях. Если наткнёшься на ошибку, отправь папку логов рендера.</p>
+</section>
+
+<!-- ============ 15 ============ -->
+<section class="page tight" style="font-size:9.6pt">
+<h2>15  Мышь и клавиши: шпаргалка</h2>
+<table>
+<tr><th style="width:62mm">Где и что</th><th>Результат</th></tr>
+<tr><td><span class="kbd">Ctrl+Alt+R</span> в Nuke</td><td>Отправляет выбранные Write в RENDER+.</td></tr>
+<tr><td>Щелчок по карточке рендера</td><td>Выбирает рендер; всё окно показывает его данные.</td></tr>
+<tr><td><span class="kbd">Shift</span> + щелчок по карточкам</td><td>Выбирает несколько рендеров для Render, Render again, Pause, Stop.</td></tr>
+<tr><td>Щелчок по кадру на карте кадров</td><td>Открывает кадр в просмотре.</td></tr>
+<tr><td><span class="kbd">Space</span></td><td>Воспроизвести / остановить просмотр (никогда не останавливает рендер).</td></tr>
+<tr><td>Колесо / перетаскивание в просмотре</td><td>Масштаб / сдвиг изображения.</td></tr>
+<tr><td>Двойной щелчок в просмотре</td><td>Весь кадр; если он уже целиком, большой просмотр.</td></tr>
+<tr><td>Правый щелчок в просмотре</td><td>Show the whole format: EXR в своём формате или один его bbox.</td></tr>
+<tr><td><span class="kbd">Esc</span></td><td>Выход из большого просмотра.</td></tr>
+<tr><td>Правая кнопка на кадре (Output)</td><td>Render this frame / batch, Delete this frame / batch.</td></tr>
+<tr><td>Мышь на чанке (Workers)</td><td>Его кадры, чем чанк закончился и что процесс сделал потом; над фиолетовым блоком — render hooks и сколько они длились.</td></tr>
+<tr><td>Правая кнопка на чанке (Chunks)</td><td>Render again, Show process log, Delete frames from chunk.</td></tr>
+<tr><td>Правая кнопка на процессе (System, Workers)</td><td>Pause, Close after this chunk, Close, Remove process, Work on, Add process, Start again, Show process log.</td></tr>
+<tr><td>Правая кнопка по пустому месту в System</td><td>Add process, Remove process.</td></tr>
+<tr><td>Щелчок по заголовку таблицы System</td><td>Выбор и порядок столбцов.</td></tr>
+<tr><td>Перетаскивание границы панелей</td><td>Меняет размер панелей (сохраняется).</td></tr>
+<tr><td>Framerange + <span class="kbd">Enter</span></td><td>Подтверждает новый диапазон (вкладка Job).</td></tr>
+</table>
+<div class="shot" style="width:78%; margin-left:auto; margin-right:auto"><img src="shots/09_done.png"></div>
+<p class="cap">Готовый рендер: зелёная полоса, карточка справа вверху показывает, сколько длились рендеры.</p>
+</section>
+
+<!-- ============ 16 ============ -->
+<section class="page tight" style="font-size:8.2pt">
+<h2>16  Если что-то не работает</h2>
+<table>
+<tr><th style="width:58mm">Проблема</th><th>Что делать</th></tr>
+<tr><td>Процессы Nuke долго стартуют (30–50 с)</td><td>Обычно это старт Nuke (лицензия, стартовые скрипты пайплайна), пока ПК рендерит. Log показывает разбивку <i>Nuke started in … / script opened in …</i>.</td></tr>
+<tr><td>Процессы закрываются и стартуют снова</td><td>Кончилась RAM или VRAM (State в System, Log). Меньше процессов с бо́льшим числом потоков или меньше Cache; Test this script покажет, что быстрее.</td></tr>
+<tr><td>В State <i>busy → reload (…)</i></td><td>RAM или VRAM в течение Reload Nuke after (10 с) выше Reload Nuke at; процесс, который держит больше всех, перезагружает Nuke после своего кадра или чанка (Settings › Reload after). Если это происходит постоянно, процессов больше, чем помещается.</td></tr>
+<tr><td>Место долго ждёт (<i>wait: Reload at …</i>)</td><td>Ещё один процесс не помещается в память. Подсказка в State и Log говорят, ниже чего должна упасть память. Если память держит другая программа, закрой её; место вернётся само за несколько секунд.</td></tr>
+<tr><td><i>closed (GPU frozen)</i></td><td>Видеокарта была так заполнена, что Nuke стояли. Меньше процессов или ниже VRAM Reload Nuke at.</td></tr>
+<tr><td>Весь рендер медленнее, чем в прошлый раз</td><td>Проверь Cache: слишком маленький (например, 4 ГБ для тяжёлого скрипта) значит, что Nuke выбрасывает и пересчитывает, и кадры идут в несколько раз дольше.</td></tr>
+<tr><td>Скрипт открывается в Nuke с ошибкой нода</td><td>Например, <i>LensDistortion2.serialiseKnob: Failed to load</i> (нод из другой версии, нет плагина). RENDER+ рендерит дальше, как Nuke в GUI; сообщение есть в логе процесса.</td></tr>
+<tr><td>Жёлтая полоса «not checked»</td><td>Проверка кадров выключена (Check frames when a render ends) или не прошла. Нажми Check frames.</td></tr>
+<tr><td>Красная карточка или полоса</td><td>Подсказка карточки скажет, что пошло не так; Output › фильтр Problems покажет, какие кадры. Правой кнопкой <i>Render this frame / batch</i>. Полоса пересчитывается и после ручных Check frames и Check pixels.</td></tr>
+<tr><td>Нет просмотра EXR</td><td>Нет numpy/OpenEXR. Удали <code>lib/DECLINED</code> и перезапусти Nuke или установи их по README.</td></tr>
+<tr><td>Видео не проверяется и не воспроизводится</td><td>Нет ffmpeg. Удали <code>lib/DECLINED_FFMPEG</code> и перезапусти Nuke, или <code>winget install ffmpeg</code>.</td></tr>
+<tr><td>Не появляется окно обновления</td><td>RENDER+ спрашивает GitHub при открытии; без сети или за файрволом ничего не появится. Settings › Check for updates скажет, удалось ли связаться с GitHub. Git-клон обновляется через <code>git pull</code>.</td></tr>
+<tr><td>Рендер не начался сразу</td><td>Состояние Waiting: другие рендеры уже загружают ПК (Max renders at once) или ждёт память.</td></tr>
+<tr><td>Очистка кэша Nuke не работает</td><td>После обновления RENDER+ один раз перезапусти Nuke.</td></tr>
+<tr><td>Log пишет, что процессы ждали в один момент</td><td>Их задержало что-то общее, обычно диск, на который идут кадры (или с которого читаются plates). Больше процессов не поможет; поможет более быстрый диск (NVMe) или меньше данных на кадр.</td></tr>
+<tr><td>Красная карточка: сбой хука afterRender</td><td>Кадры в порядке; не завершился только хук (publish, csv…). Какой, скажет подсказка карточки; traceback — в логе процесса.</td></tr>
+<tr><td>Nuke 15 или старше: <i>JKrender needs a Python with PySide6</i></td><td>Установи Python 3.10 или новее и <code>python -m pip install PySide6 psutil</code> или задай <code>JKRENDER_PYTHON</code>.</td></tr>
+<tr><td>Непонятно, что рендерилось</td><td>Панель Details и Log › Open log folder (снимок скрипта и job.json).</td></tr>
+</table>
+<div class="box r"><b>RENDER+ — альфа-версия.</b> В тестах работает, но будь готов к мелочам. Если наткнёшься на ошибку, отправь автору папку логов рендера (Open Renders Folder) и описание того, что произошло.</div>
+<p class="dim small" style="margin-top:10mm">JKrender 1.0 · github.com/JanKanta/JKrender · руководство обновлено 27 ноября 2026 г. Снимки сделаны на примерном рендере (шоты sh010 и sh020).</p>
+</section>
