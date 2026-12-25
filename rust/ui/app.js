@@ -54,7 +54,7 @@ function collectSettingsFromDom() {
     reload_after: $("setReloadAfter").value, reload_ram: Number($("setReloadRam").value || 95),
     reload_vram: Number($("setReloadVram").value || 95), reload_hold: Number($("setReloadHold").value || 10),
     kill_ram: Number($("setKillRam").value || 98), kill_vram: Number($("setKillVram").value || 98),
-    nuke_executable: $("setNukeExe").value, always_on_top: $("setAlwaysTop").checked,
+    nuke_executable: $("setNukeExe").value, nuke_executables: getConfiguredNukeExes(), always_on_top: $("setAlwaysTop").checked,
     show_popup: $("setShowPopup").checked, use_nukex: $("setUseNukex").checked,
     proxy_mode: $("setProxy").checked, use_local_file_cache: $("setLocalFileCache").checked,
     auto_update_localization: $("setAutoLocalize").checked,
@@ -829,11 +829,103 @@ async function showFramePreview(frameNum) {
   }
 }
 
-async function openWritePicker(scriptPath) {
+function extractNukeVersion(path) {
+  const m = String(path || "").match(/Nuke(\d+(?:\.\d+)?)/i);
+  return m ? m[1] : "";
+}
+
+function detectNukeLabel(path) {
+  const v = extractNukeVersion(path);
+  return v ? `Nuke ${v}` : "Nuke";
+}
+
+function getConfiguredNukeExes() {
+  const out = [];
+  const add = (p) => {
+    const clean = String(p || "").trim().replace(/\\/g, "/");
+    if (clean && !out.some((x) => x.toLowerCase() === clean.toLowerCase())) out.push(clean);
+  };
+  document.querySelectorAll("#nukeExeList .nuke-exe-input").forEach((inp) => add(inp.value));
+  return out;
+}
+
+function renderNukeExeList(list) {
+  const wrap = $("nukeExeList");
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  (list || []).forEach((p) => {
+    const row = document.createElement("div");
+    row.className = "nuke-exe-row";
+    row.innerHTML = `<span class="nuke-ver-badge">${detectNukeLabel(p)}</span><input class="inp-txt grow nuke-exe-input" value="${String(p || "").replace(/"/g, "&quot;")}" placeholder="Path to Nuke executable (.exe / .app / binary)" /><button class="btn btn-sm nuke-exe-browse" type="button">Browse…</button><button class="btn btn-sm nuke-exe-del" type="button" title="Remove">✕</button>`;
+    const inp = row.querySelector(".nuke-exe-input");
+    const badge = row.querySelector(".nuke-ver-badge");
+    inp.onchange = () => {
+      badge.textContent = detectNukeLabel(inp.value);
+      saveSettingsDebounced();
+    };
+    row.querySelector(".nuke-exe-browse").onclick = async () => {
+      const picked = await invoke("browse_nuke_executable");
+      if (picked) {
+        inp.value = picked;
+        badge.textContent = detectNukeLabel(picked);
+        saveSettingsDebounced();
+      }
+    };
+    row.querySelector(".nuke-exe-del").onclick = () => {
+      row.remove();
+      saveSettingsDebounced();
+    };
+    wrap.appendChild(row);
+  });
+}
+
+function matchLiveNukeExe(liveExe) {
+  const pool = [];
+  const add = (p) => {
+    const clean = String(p || "").trim().replace(/\\/g, "/");
+    if (clean && !pool.some((x) => x.toLowerCase() === clean.toLowerCase())) pool.push(clean);
+  };
+  add($("setNukeExe")?.value);
+  getConfiguredNukeExes().forEach(add);
+  (state.nukeExes || []).forEach(add);
+  if (liveExe) {
+    const norm = String(liveExe).replace(/\\/g, "/");
+    const exact = pool.find((x) => x.toLowerCase() === norm.toLowerCase());
+    if (exact) return exact;
+    const ver = extractNukeVersion(norm);
+    if (ver) {
+      const byVer = pool.find((x) => extractNukeVersion(x) === ver);
+      if (byVer) return byVer;
+      const major = ver.split(".")[0];
+      const byMajor = pool.find((x) => extractNukeVersion(x).split(".")[0] === major);
+      if (byMajor) return byMajor;
+    }
+    add(norm);
+    return norm;
+  }
+  return pool[0] || "";
+}
+
+async function openWritePicker(scriptPath, liveExe = "") {
   const info = await invoke("inspect_nk_script", { path: scriptPath, includeDisabled: false });
   const pf = await invoke("run_preflight", { path: scriptPath, first: info.first_frame, last: info.last_frame });
-  state.wpData = { scriptPath, info, pf };
+  state.wpData = { scriptPath, info, pf, liveExe };
   $("writeScriptLbl").textContent = scriptPath;
+  const wpSel = $("wpNukeExe");
+  if (wpSel) {
+    const options = [];
+    const addOpt = (p) => {
+      const clean = String(p || "").trim().replace(/\\/g, "/");
+      if (clean && !options.some((x) => x.toLowerCase() === clean.toLowerCase())) options.push(clean);
+    };
+    addOpt($("setNukeExe")?.value);
+    getConfiguredNukeExes().forEach(addOpt);
+    (state.nukeExes || []).forEach(addOpt);
+    if (liveExe) addOpt(liveExe);
+    const chosen = matchLiveNukeExe(liveExe);
+    wpSel.innerHTML = options.map((p) => `<option value="${p.replace(/"/g, "&quot;")}">${detectNukeLabel(p)} — ${p}</option>`).join("");
+    if (chosen) wpSel.value = chosen;
+  }
   $("wpRange").value = `${info.first_frame}-${info.last_frame}`;
   $("wpNukex").checked = !!state.settings.use_nukex;
   $("wpGpu").checked = !!state.settings.use_gpu;
@@ -866,7 +958,7 @@ async function commitWritePicker(renderNow) {
     script: scriptPath,
     rangeText: $("wpRange").value.trim(),
     outputs: writes.map((w) => [w.name, w.output]),
-    nukeExe: $("setNukeExe").value,
+    nukeExe: ($("wpNukeExe") && $("wpNukeExe").value) || $("setNukeExe").value,
     slate: $("wpSlate").checked,
     useNukex: $("wpNukex").checked,
     useGpu: $("wpGpu").checked,
@@ -1020,6 +1112,7 @@ async function init() {
   $("setKillVram").value = s.kill_vram || 98;
 
   $("setNukeExe").value = s.nuke_executable || (state.nukeExes[0] || "");
+  renderNukeExeList(Array.isArray(s.nuke_executables) ? s.nuke_executables : []);
   $("setAlwaysTop").checked = !!s.always_on_top;
   $("setShowPopup").checked = s.show_popup !== false;
   $("setUseNukex").checked = !!s.use_nukex;
@@ -1142,7 +1235,7 @@ async function init() {
       }
       const valid = list.filter((s) => s.script && /\.nk/i.test(s.script));
       if (list.length === 1 && valid.length === 1) {
-        await openWritePicker(valid[0].script);
+        await openWritePicker(valid[0].script, valid[0].exe || "");
         return;
       }
       $("liveNukeBody").innerHTML = list.map((s, i) =>
@@ -1153,7 +1246,7 @@ async function init() {
           const s = list[Number(tr.dataset.idx)];
           $("liveNukeModal").classList.add("hidden");
           if (s.script && /\.nk/i.test(s.script)) {
-            await openWritePicker(s.script);
+            await openWritePicker(s.script, s.exe || "");
           } else {
             alert(`Cannot resolve full .nk path for:\n${s.title}\nSave the script in Nuke or install Nuke Hook in Settings.`);
           }
@@ -1575,8 +1668,40 @@ async function init() {
   $("btnRestoreTurbo").onclick = () => invoke("restore_turbo_idle");
   $("btnInstallHook").onclick = async () => alert(await invoke("install_nuke_live_hook"));
   $("btnTestNotify").onclick = () => invoke("test_notify");
-  $("btnDetectNuke").onclick = async () => { const exes = await invoke("auto_detect_nuke"); if (exes.length) { $("setNukeExe").value = exes[0]; saveSettingsDebounced(); } else alert("No Nuke executable found."); };
-  $("btnBrowseNuke").onclick = async () => { const p = await invoke("browse_file_or_folder", { folder: false }); if (p) { $("setNukeExe").value = p; saveSettingsDebounced(); } };
+  $("btnAddNukeExe").onclick = async () => {
+    const picked = await invoke("browse_nuke_executable");
+    const cur = getConfiguredNukeExes();
+    if (picked) {
+      if (!cur.some((x) => x.toLowerCase() === picked.toLowerCase())) cur.push(picked);
+      renderNukeExeList(cur);
+      saveSettingsDebounced();
+    } else {
+      cur.push("");
+      renderNukeExeList(cur);
+    }
+  };
+  $("btnDetectNuke").onclick = async () => {
+    const exes = await invoke("auto_detect_nuke");
+    if (exes.length) {
+      if (!$("setNukeExe").value) $("setNukeExe").value = exes[0];
+      const cur = getConfiguredNukeExes();
+      exes.forEach((p) => {
+        const clean = String(p).replace(/\\/g, "/");
+        if (!cur.some((x) => x.toLowerCase() === clean.toLowerCase())) cur.push(clean);
+      });
+      renderNukeExeList(cur);
+      saveSettingsDebounced();
+    } else {
+      alert("No Nuke executable found.");
+    }
+  };
+  $("btnBrowseNuke").onclick = async () => {
+    const p = await invoke("browse_nuke_executable");
+    if (p) {
+      $("setNukeExe").value = p;
+      saveSettingsDebounced();
+    }
+  };
   $("btnDetectRv").onclick = async () => { const exes = await invoke("auto_detect_openrv"); if (exes.length) { $("setOpenRv").value = exes[0]; saveSettingsDebounced(); } else alert("No OpenRV found."); };
   $("btnBrowseRv").onclick = async () => { const p = await invoke("browse_file_or_folder", { folder: false }); if (p) { $("setOpenRv").value = p; saveSettingsDebounced(); } };
   $("btnBrowseKitsuDir").onclick = async () => { const p = await invoke("browse_file_or_folder", { folder: true }); if (p) { $("setKitsuDir").value = p; saveSettingsDebounced(); } };

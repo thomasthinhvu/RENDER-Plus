@@ -107,6 +107,8 @@ pub struct Settings {
     #[serde(default)]
     pub nuke_executable: String,
     #[serde(default)]
+    pub nuke_executables: Vec<String>,
+    #[serde(default)]
     pub openrv_executable: String,
     #[serde(default)]
     pub kitsu_tools_dir: String,

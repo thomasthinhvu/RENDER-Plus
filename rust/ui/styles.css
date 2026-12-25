@@ -204,6 +204,11 @@ input[type="checkbox"].toggle:checked::after { left: 16px; background: var(--acc
 .app-shell.compact-mode #compactLogSplitter,
 .app-shell.compact-mode #compactLogSlot { display: flex !important; }
 
+/* Multi-Nuke executable list */
+.nuke-exe-list { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; }
+.nuke-exe-row { display: flex; align-items: center; gap: 4px; }
+.nuke-ver-badge { font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 4px; background: var(--bg-button); border: 1px solid var(--border-strong); color: var(--accent-primary); min-width: 58px; text-align: center; flex-shrink: 0; }
+
 /* HyperGlass (#hg) transparent layering */
 body.hg-active { background: radial-gradient(circle at 18% 12%, rgba(207, 27, 27, 0.22), transparent 42%), radial-gradient(circle at 82% 88%, rgba(56, 189, 248, 0.16), transparent 45%), var(--hg-backdrop, #111318); }
 body.hg-light { --text-primary: #181A20; --text-secondary: #434957; --text-muted: #666E7F; --border: rgba(0, 0, 0, 0.12); --border-strong: rgba(0, 0, 0, 0.22); }

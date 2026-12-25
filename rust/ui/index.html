@@ -420,7 +420,8 @@
                 <!-- 4. Nuke & Live Hook -->
                 <div class="set-card">
                   <h4>Nuke &amp; Live Hook</h4>
-                  <div class="set-row"><span>Nuke executable</span><div class="bar-row grow"><input id="setNukeExe" class="inp-txt grow" /><button id="btnDetectNuke" class="btn btn-sm">Auto-Detect…</button><button id="btnBrowseNuke" class="btn btn-sm">Browse…</button></div></div>
+                  <div class="set-row"><span>Nuke executable</span><div class="bar-row grow"><input id="setNukeExe" class="inp-txt grow" /><button id="btnAddNukeExe" class="btn btn-sm" type="button" title="Add another Nuke version path">+</button><button id="btnDetectNuke" class="btn btn-sm" type="button">Auto-Detect…</button><button id="btnBrowseNuke" class="btn btn-sm" type="button">Browse…</button></div></div>
+                  <div id="nukeExeList" class="nuke-exe-list"></div>
                   <div class="set-row"><span>Nuke menu hook</span><div class="bar-row"><button id="btnInstallHook" class="btn btn-sm">Install Nuke Hook</button><span id="lblHookStatus" class="dim"></span></div></div>
                   <div class="set-row"><span>Always on top</span><input id="setAlwaysTop" class="toggle" type="checkbox" /></div>
                   <div class="set-row"><span>Popup when done</span><input id="setShowPopup" class="toggle" type="checkbox" checked /></div>
@@ -534,6 +535,9 @@
       <div id="writeMismatchBanner" class="warn-banner hidden"></div>
       <div class="table-wrap" style="max-height:200px">
         <table><thead><tr><th>Pick</th><th>Node</th><th>Type</th><th>Range</th><th>Output File</th></tr></thead><tbody id="writeBody"></tbody></table>
+      </div>
+      <div class="bar-row">
+        <span>Nuke:</span><select id="wpNukeExe" class="inp-sel grow"></select>
       </div>
       <div class="bar-row">
         <span>Frame range:</span><input id="wpRange" class="inp-txt grow" />

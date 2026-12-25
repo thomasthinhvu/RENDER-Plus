@@ -1450,6 +1450,46 @@ async fn browse_file_or_folder(folder: bool) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
+async fn browse_nuke_executable() -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(move || {
+        #[cfg(target_os = "windows")]
+        let picked = rfd::FileDialog::new()
+            .add_filter("Nuke Executable", &["exe"])
+            .pick_file();
+        #[cfg(target_os = "macos")]
+        let picked = rfd::FileDialog::new()
+            .add_filter("Nuke Application", &["app"])
+            .pick_file()
+            .or_else(|| rfd::FileDialog::new().pick_folder());
+        #[cfg(target_os = "linux")]
+        let picked = rfd::FileDialog::new().pick_file();
+
+        picked.map(|p| {
+            #[cfg(target_os = "macos")]
+            {
+                let s = p.to_string_lossy().to_string();
+                if s.ends_with(".app") {
+                    let macos_dir = p.join("Contents").join("MacOS");
+                    if let Ok(entries) = fs::read_dir(&macos_dir) {
+                        for entry in entries.flatten() {
+                            let name = entry.file_name().to_string_lossy().to_string();
+                            if name.starts_with("Nuke") && entry.path().is_file() {
+                                return entry.path().to_string_lossy().to_string();
+                            }
+                        }
+                    }
+                }
+                return s;
+            }
+            #[cfg(not(target_os = "macos"))]
+            p.to_string_lossy().replace('\\', "/")
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn detect_nuke_major(path: String) -> Result<Option<u32>, String> {
     Ok(nuke_major_version(&path))
 }
@@ -1614,6 +1654,7 @@ pub fn run() {
             set_always_on_top,
             set_compact_mode,
             browse_file_or_folder,
+            browse_nuke_executable,
             detect_nuke_major,
             expand_output_frame,
         ])

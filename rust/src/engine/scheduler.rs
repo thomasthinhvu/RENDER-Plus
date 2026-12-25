@@ -158,6 +158,23 @@ pub struct RenderManager {
     pub active_pids: Mutex<HashMap<String, Vec<u32>>>,
 }
 
+const MOVIE_EXTS: &[&str] = &["mov", "mp4", "m4v", "mxf", "avi", "mkv", "webm", "gif"];
+
+pub fn is_movie_output_path(path: &str) -> bool {
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    MOVIE_EXTS.contains(&ext.as_str())
+}
+
+impl RenderJobState {
+    pub fn is_movie(&self) -> bool {
+        self.outputs.iter().any(|(_, p)| is_movie_output_path(p))
+    }
+}
+
 impl RenderManager {
     pub fn new() -> Self {
         Self::default()
@@ -166,7 +183,26 @@ impl RenderManager {
     pub fn init_frames_and_chunks(job: &mut RenderJobState) {
         let frames = parse_frames(&job.range_text);
         let pat = job.outputs.first().map(|(_, p)| p.as_str()).unwrap_or("");
-        job.chunks = Self::build_chunks(&frames, job.chunk_size);
+        let is_movie = job.is_movie();
+        job.chunks = if is_movie && !frames.is_empty() {
+            let first = frames[0];
+            let last = *frames.last().unwrap_or(&first);
+            let rtext = if first == last { format!("{first}") } else { format!("{first}-{last}") };
+            vec![ChunkInfo {
+                id: 1,
+                label: "C01".into(),
+                frames: frames.clone(),
+                range_text: rtext,
+                state: "queued".into(),
+                worker: String::new(),
+                done_count: 0,
+                attempts: 0,
+                elapsed_secs: 0.0,
+                note: "movie (single RANGE)".into(),
+            }]
+        } else {
+            Self::build_chunks(&frames, job.chunk_size)
+        };
         let mut frame_to_chunk = HashMap::new();
         for c in &job.chunks {
             for &fr in &c.frames {
@@ -177,9 +213,13 @@ impl RenderManager {
         let mut done_cnt = 0usize;
         for f in &frames {
             let out_p = expand_frame_path(pat, *f, "main");
-            let meta = fs::metadata(Path::new(&out_p)).ok();
-            let exists = meta.as_ref().map(|m| m.is_file() && m.len() > 0).unwrap_or(false);
-            let sz = meta.map(|m| m.len()).unwrap_or(0);
+            let (exists, sz) = if is_movie {
+                (false, 0)
+            } else {
+                let meta = fs::metadata(Path::new(&out_p)).ok();
+                let ex = meta.as_ref().map(|m| m.is_file() && m.len() > 0).unwrap_or(false);
+                (ex, meta.map(|m| m.len()).unwrap_or(0))
+            };
             if exists {
                 done_cnt += 1;
             }
@@ -306,6 +346,17 @@ impl RenderManager {
 
     /// Scan output frames on disk and update FrameRecord status + size + check_frames.
     pub fn scan_disk_frames(job: &mut RenderJobState, keep_done_for_rerender: bool) -> usize {
+        if job.is_movie() {
+            let pat = job.outputs.first().map(|(_, p)| p.as_str()).unwrap_or("");
+            for (fr, rec) in job.frames.iter_mut() {
+                rec.output_path = expand_frame_path(pat, *fr, "main");
+                if keep_done_for_rerender {
+                    rec.state = "queued".into();
+                    rec.check_frames = "queued".into();
+                }
+            }
+            return job.frames.values().filter(|r| r.state == "done").count();
+        }
         let pat = job.outputs.first().map(|(_, p)| p.as_str()).unwrap_or("");
         let mut done_cnt = 0usize;
         for (fr, rec) in job.frames.iter_mut() {
@@ -522,8 +573,13 @@ pub fn run_job_workers(
         return;
     }
 
+    let is_movie = job_snap.is_movie();
     let chunk_queue = Arc::new(Mutex::new(std::collections::VecDeque::from(queued_chunks)));
-    let num_workers = (job_snap.workers_target.max(1) as usize).min(chunk_queue.lock().unwrap().len().max(1));
+    let num_workers = if is_movie {
+        1
+    } else {
+        (job_snap.workers_target.max(1) as usize).min(chunk_queue.lock().unwrap().len().max(1))
+    };
     let mut handles = Vec::new();
     let major = nuke_major_version(&job_snap.nuke_exe).unwrap_or(13);
     let staged_ramp = settings.extra.get("staged_gpu_ramp").and_then(|v| v.as_bool()).unwrap_or(true);
@@ -588,8 +644,19 @@ pub fn run_job_workers(
                 cmd.env("TRENDER_FORCE_NODE_GPU", "1");
                 cmd.env("TRENDER_GPU_INDEX", gpu_idx.to_string());
             }
+            let cpu_total = std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(8);
+            let eff_threads = if is_movie {
+                (jsnap.threads.max(1) * jsnap.workers_target.max(1)).min(cpu_total).max(jsnap.threads.max(1))
+            } else {
+                jsnap.threads.max(1)
+            };
+            let eff_ram = if is_movie {
+                (jsnap.ram_gb.max(1) * jsnap.workers_target.max(1)).min(128)
+            } else {
+                jsnap.ram_gb.max(1)
+            };
             if set_c.extra.get("limit_plugin_threads").and_then(|v| v.as_bool()).unwrap_or(true) {
-                let t_str = jsnap.threads.max(1).to_string();
+                let t_str = eff_threads.to_string();
                 cmd.env("OMP_NUM_THREADS", &t_str);
                 cmd.env("MKL_NUM_THREADS", &t_str);
                 cmd.env("TBB_NUM_THREADS", &t_str);
@@ -616,7 +683,7 @@ pub fn run_job_workers(
             })
             .to_string();
             cmd.env("TRENDER_OPTS", opts_json);
-            cmd.args(["-m", &jsnap.threads.to_string(), "-c", &format!("{}G", jsnap.ram_gb), "-t"])
+            cmd.args(["-m", &eff_threads.to_string(), "-c", &format!("{}G", eff_ram), "-t"])
                 .arg(&wpy)
                 .arg(&script)
                 .arg(&jsnap.script)
@@ -720,7 +787,13 @@ pub fn run_job_workers(
                         if let Some(ch) = next_chunk {
                             let spec = ch.frames.iter().map(|f| f.to_string()).collect::<Vec<_>>().join(",");
                             if let Some(ref mut sin) = stdin {
-                                let _ = writeln!(sin, "RENDER {} {spec}", ch.label);
+                                if is_movie && !ch.frames.is_empty() {
+                                    let first = ch.frames[0];
+                                    let last = *ch.frames.last().unwrap_or(&first);
+                                    let _ = writeln!(sin, "RANGE {} {first} {last}", ch.label);
+                                } else {
+                                    let _ = writeln!(sin, "RENDER {} {spec}", ch.label);
+                                }
                             }
                             if let Ok(mut list) = mgr_c.jobs.lock() {
                                 if let Some(j) = list.iter_mut().find(|x| x.id == jid) {
@@ -856,7 +929,13 @@ pub fn run_job_workers(
                         if let Some(ch) = next_chunk {
                             let spec = ch.frames.iter().map(|f| f.to_string()).collect::<Vec<_>>().join(",");
                             if let Some(ref mut sin) = stdin {
-                                let _ = writeln!(sin, "RENDER {} {spec}", ch.label);
+                                if is_movie && !ch.frames.is_empty() {
+                                    let first = ch.frames[0];
+                                    let last = *ch.frames.last().unwrap_or(&first);
+                                    let _ = writeln!(sin, "RANGE {} {first} {last}", ch.label);
+                                } else {
+                                    let _ = writeln!(sin, "RENDER {} {spec}", ch.label);
+                                }
                             }
                             if let Ok(mut list) = mgr_c.jobs.lock() {
                                 if let Some(j) = list.iter_mut().find(|x| x.id == jid) {
@@ -1017,6 +1096,19 @@ mod tests {
             mk_job("j3", RenderState::Ready, None),
         ];
         assert_eq!(RenderManager::next_ready_job_id(&list).as_deref(), Some("j3"));
+    }
+
+    #[test]
+    fn movie_output_uses_single_chunk() {
+        let mut job = mk_job("jm", RenderState::Ready, None);
+        job.range_text = "1-25".into();
+        job.chunk_size = 5;
+        job.outputs = vec![("Write1".into(), "E:/out/shot.mov".into())];
+        assert!(job.is_movie());
+        RenderManager::init_frames_and_chunks(&mut job);
+        assert_eq!(job.chunks.len(), 1);
+        assert_eq!(job.chunks[0].frames.len(), 25);
+        assert_eq!(job.chunks[0].range_text, "1-25");
     }
 
     #[test]
