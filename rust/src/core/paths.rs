@@ -44,6 +44,10 @@ pub fn settings_file() -> PathBuf {
     settings_dir().join("settings.json")
 }
 
+pub fn kitsu_auth_file() -> PathBuf {
+    settings_dir().join("kitsu_auth.json")
+}
+
 pub fn queue_file() -> PathBuf {
     settings_dir().join("queue.json")
 }

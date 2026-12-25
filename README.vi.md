@@ -50,6 +50,7 @@ Phát triển nâng cấp từ **RENDER+ (v1.0.45)** với kiến trúc portable
 ## My Modification update
 
 - [26-12-25]
+  - **Version 3.42:** Lưu phiên đăng nhập Kitsu vĩnh viễn vào `settings/kitsu_auth.json` (tách riêng khỏi `settings.json` để sửa Settings không làm mất token), tự động gia hạn JWT (`/auth/refresh-token`) và đăng nhập lại ngầm khi mở app, thêm nút **Sign Out** (`kitsu_logout`) trong cửa sổ Kitsu.
   - **Version 3.41:** Sửa lỗi render file `.mov`/video trong scheduler Rust (`is_movie()` gom 1 chunk `C01`, chạy 1 worker duy nhất tự tăng luồng CPU/RAM và gửi lệnh `RANGE` thay vì `RENDER` từng frame lẻ giúp file `.mov` đọc chuẩn và nhanh hơn); thêm danh sách nhiều đường dẫn Nuke (nút `+`, chọn đúng `.exe`/`.app`/binary theo OS) trong **Settings → Nuke & Live Hook** và tự khớp phiên bản khi bấm **From Live Nuke**.
   - **Version 3.40:** Thêm **Compact Mode ↔ Full Mode** (nút mũi tên chéo 2 đầu, thu gọn `640px`), dải **CPU threads** 1 hàng rõ nét, thanh kéo chỉnh độ cao khung **Log** thay cho bảng Frames trong bản Compact, tab **Settings** hình bánh răng cạnh `Farm`, và tab **Theme · HyperGlass (`#hg`)** chuẩn `HG_DEFAULT [52, 50, 67, 62, 50]` (`Frost`/`Tint`/`Refraction`/`Saturation`/`Surface`, `Flat Maximized`, `Freeze Behind`); đổi màu icon app sang `#cf1b1b`; tối ưu **Binary IPC**, LRU cache `PlanarRgb`/`CubeLut`, bảng tra LUT 1D + `rayon` song song, `lto = "fat"` + `panic = "abort"`; thêm GitHub Actions build release 3 nền tảng Windows/macOS/Linux.
 - [26-12-16]

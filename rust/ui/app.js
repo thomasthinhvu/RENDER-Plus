@@ -1777,6 +1777,15 @@ async function init() {
     $("kitsuLoginModal").classList.remove("hidden");
     loadKitsuProjectsIntoModal();
   };
+  if ($("klLogout")) {
+    $("klLogout").onclick = async () => {
+      await invoke("kitsu_logout");
+      $("kitsuBadge").textContent = "KITSU: Offline";
+      $("kitsuBadge").className = "badge-dim kitsu-btn";
+      $("klStatus").textContent = "Signed out.";
+      $("klProject").innerHTML = '<option value="">(Connect first to load projects)</option>';
+    };
+  }
   $("kitsuBadge").onclick = openKitsuLoginModal;
   $("btnKitsuLogin").onclick = openKitsuLoginModal;
   $("klConnect").onclick = async () => {

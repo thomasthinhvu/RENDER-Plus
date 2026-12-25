@@ -105,6 +105,130 @@ pub async fn probe_sso_session() -> Option<KitsuSessionInfo> {
     })
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct StoredKitsuAuth {
+    pub api_url: String,
+    pub access_token: String,
+    #[serde(default)]
+    pub refresh_token: String,
+    #[serde(default)]
+    pub user_name: String,
+    #[serde(default)]
+    pub email: String,
+    #[serde(default)]
+    pub password_b64: String,
+    #[serde(default)]
+    pub active_project_id: String,
+    #[serde(default)]
+    pub active_project_name: String,
+}
+
+pub fn load_stored_kitsu_auth() -> Option<StoredKitsuAuth> {
+    let raw = fs::read_to_string(crate::core::paths::kitsu_auth_file()).ok()?;
+    let auth: StoredKitsuAuth = serde_json::from_str(&raw).ok()?;
+    if auth.api_url.trim().is_empty() || auth.access_token.trim().is_empty() {
+        return None;
+    }
+    Some(auth)
+}
+
+pub fn save_stored_kitsu_auth(auth: &StoredKitsuAuth) {
+    if let Ok(txt) = serde_json::to_string_pretty(auth) {
+        let _ = crate::core::paths::atomic_write_string(&crate::core::paths::kitsu_auth_file(), &txt);
+    }
+}
+
+pub fn clear_stored_kitsu_auth() {
+    let _ = fs::remove_file(crate::core::paths::kitsu_auth_file());
+}
+
+/// Restore Kitsu session from KITSU DOCKER SSO first, then from persistent `settings/kitsu_auth.json`.
+/// Automatically refreshes expired JWT via `/auth/refresh-token` or re-logins via saved credentials.
+pub async fn restore_or_refresh_kitsu_session() -> Option<KitsuSessionInfo> {
+    if let Some(sso) = probe_sso_session().await {
+        return Some(sso);
+    }
+    let mut auth = load_stored_kitsu_auth()?;
+    let api = normalize_api_url(&auth.api_url);
+    auth.api_url = api.clone();
+
+    if let Ok(client) = Client::builder().timeout(Duration::from_secs(6)).build() {
+        let check = client
+            .get(format!("{api}/auth/authenticated"))
+            .bearer_auth(&auth.access_token)
+            .send()
+            .await;
+
+        let valid = matches!(&check, Ok(r) if r.status().is_success());
+        if !valid {
+            let mut refreshed = false;
+            if !auth.refresh_token.is_empty() {
+                if let Ok(r) = client
+                    .post(format!("{api}/auth/refresh-token"))
+                    .bearer_auth(&auth.refresh_token)
+                    .send()
+                    .await
+                {
+                    if r.status().is_success() {
+                        if let Ok(val) = r.json::<Value>().await {
+                            if let Some(tok) = val.get("access_token").and_then(|v| v.as_str()) {
+                                if !tok.is_empty() {
+                                    auth.access_token = tok.to_string();
+                                    if let Some(rt) = val.get("refresh_token").and_then(|v| v.as_str()) {
+                                        if !rt.is_empty() {
+                                            auth.refresh_token = rt.to_string();
+                                        }
+                                    }
+                                    save_stored_kitsu_auth(&auth);
+                                    refreshed = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !refreshed && !auth.email.is_empty() && !auth.password_b64.is_empty() {
+                use base64::Engine;
+                if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(&auth.password_b64) {
+                    if let Ok(pw) = String::from_utf8(bytes) {
+                        if let Ok(r) = client
+                            .post(format!("{api}/auth/login"))
+                            .json(&serde_json::json!({ "email": auth.email, "password": pw }))
+                            .send()
+                            .await
+                        {
+                            if r.status().is_success() {
+                                if let Ok(val) = r.json::<Value>().await {
+                                    if let Some(tok) = val.get("access_token").and_then(|v| v.as_str()) {
+                                        if !tok.is_empty() {
+                                            auth.access_token = tok.to_string();
+                                            if let Some(rt) = val.get("refresh_token").and_then(|v| v.as_str()) {
+                                                if !rt.is_empty() {
+                                                    auth.refresh_token = rt.to_string();
+                                                }
+                                            }
+                                            save_stored_kitsu_auth(&auth);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Some(KitsuSessionInfo {
+        authenticated: true,
+        api_url: auth.api_url,
+        token: auth.access_token,
+        user_name: if auth.user_name.is_empty() { auth.email } else { auth.user_name },
+        active_project_id: auth.active_project_id,
+        active_project_name: auth.active_project_name,
+    })
+}
+
 /// Match `*prep*` -> Prepare / WIP (ĐagLàm💪) or `*comp*` -> Compositing / WIP (ĐagLàm💪).
 pub fn detect_department_rule(shot_or_script: &str, prep_task: &str, comp_task: &str, wip_status: &str) -> Option<DeptRuleMatch> {
     let low = shot_or_script.to_ascii_lowercase();

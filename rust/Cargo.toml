@@ -1,6 +1,6 @@
 [package]
 name = "render-plus"
-version = "3.4.1"
+version = "3.4.2"
 description = "RENDER+ - chunked Nuke renderer, Live Nuke manager and LAN render farm (Rust + Tauri v2)"
 authors = ["Thomas Thinh Vu"]
 edition = "2021"

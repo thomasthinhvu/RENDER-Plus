@@ -1,14 +1,14 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "RENDER+",
-  "version": "3.4.1",
+  "version": "3.4.2",
   "identifier": "com.thomasthinhvu.renderplus",
   "build": { "frontendDist": "ui" },
   "app": {
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "RENDER+ 3.41 by Thomas Thinh Vu",
+        "title": "RENDER+ 3.42 by Thomas Thinh Vu",
         "width": 1480,
         "height": 900,
         "minWidth": 560,

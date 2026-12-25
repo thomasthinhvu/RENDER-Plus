@@ -133,7 +133,7 @@ async fn get_initial_state(state: State<'_, AppState>) -> Result<InitialPayload,
     let settings = state.settings.lock().map_err(|e| e.to_string())?.clone();
     let session = state.session.lock().map_err(|e| e.to_string())?.clone();
     let theme = read_shared_theme();
-    let kitsu_session = probe_sso_session().await;
+    let kitsu_session = crate::net::kitsu_client::restore_or_refresh_kitsu_session().await;
     if let Some(ref ks) = kitsu_session {
         *state.kitsu_session.lock().await = Some(ks.clone());
     }
@@ -232,21 +232,40 @@ async fn kitsu_login_manual(
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
+    let refresh_tok = val
+        .get("refresh_token")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
     if tok.is_empty() {
         return Err("Invalid Kitsu credentials".into());
     }
+    let existing = crate::net::kitsu_client::load_stored_kitsu_auth();
+    let active_pid = existing.as_ref().map(|a| a.active_project_id.clone()).unwrap_or_default();
+    let active_pname = existing.as_ref().map(|a| a.active_project_name.clone()).unwrap_or_default();
     let sess = KitsuSessionInfo {
         authenticated: true,
-        api_url: api,
-        token: tok,
-        user_name: email,
-        active_project_id: String::new(),
-        active_project_name: String::new(),
+        api_url: api.clone(),
+        token: tok.clone(),
+        user_name: email.clone(),
+        active_project_id: active_pid.clone(),
+        active_project_name: active_pname.clone(),
     };
     *state.kitsu_session.lock().await = Some(sess.clone());
+    use base64::Engine;
+    let pw_b64 = base64::engine::general_purpose::STANDARD.encode(password.as_bytes());
+    crate::net::kitsu_client::save_stored_kitsu_auth(&crate::net::kitsu_client::StoredKitsuAuth {
+        api_url: api,
+        access_token: tok,
+        refresh_token: refresh_tok,
+        user_name: email.clone(),
+        email,
+        password_b64: pw_b64,
+        active_project_id: active_pid,
+        active_project_name: active_pname,
+    });
     if let Ok(mut s) = state.settings.lock() {
         s.extra.insert("kitsu_url".into(), Value::String(sess.api_url.clone()));
-        s.extra.insert("kitsu_token".into(), Value::String(sess.token.clone()));
         let _ = atomic_write_string(&settings_file(), &s.to_json());
     }
     Ok(sess)
@@ -297,12 +316,24 @@ async fn kitsu_set_active_project(
     }
     let updated = guard.clone().ok_or("Not connected to Kitsu")?;
     drop(guard);
+    if let Some(mut auth) = crate::net::kitsu_client::load_stored_kitsu_auth() {
+        auth.active_project_id = project_id.clone();
+        auth.active_project_name = project_name.clone();
+        crate::net::kitsu_client::save_stored_kitsu_auth(&auth);
+    }
     if let Ok(mut cfg) = state.settings.lock() {
         cfg.extra.insert("kitsu_project_id".into(), Value::String(project_id));
         cfg.extra.insert("kitsu_project_name".into(), Value::String(project_name));
         let _ = atomic_write_string(&settings_file(), &cfg.to_json());
     }
     Ok(updated)
+}
+
+#[tauri::command]
+async fn kitsu_logout(state: State<'_, AppState>) -> Result<(), String> {
+    *state.kitsu_session.lock().await = None;
+    crate::net::kitsu_client::clear_stored_kitsu_auth();
+    Ok(())
 }
 
 #[tauri::command]
@@ -1611,6 +1642,7 @@ pub fn run() {
             auto_detect_nuke,
             auto_detect_openrv,
             kitsu_login_manual,
+            kitsu_logout,
             kitsu_list_projects,
             kitsu_set_active_project,
             kitsu_list_task_statuses,
