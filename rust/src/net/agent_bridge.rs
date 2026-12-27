@@ -12,21 +12,22 @@ use crate::core::paths::{
     app_root, atomic_write_string, queue_file, resolve_nuke_exe_for_script, settings_file,
 };
 use crate::engine::frame_spec::parse_frames;
+use crate::engine::history::{estimate_batch_eta_secs, load_history};
 use crate::engine::nk_parser::parse_nk_file;
-use crate::engine::preflight::validate_nk_script;
+use crate::engine::preflight::{patch_write_file_in_nk, validate_nk_script};
 use crate::engine::scheduler::{RenderJobState, RenderManager};
 use crate::hw::live_nuke::{detect_os_nuke_sessions, probe_tier1_bridges};
 use crate::hw::telemetry::HardwareSnapshot;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream as TokioTcpStream};
 use tokio::sync::Semaphore;
@@ -37,6 +38,59 @@ const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_CONCURRENT_CONNS: usize = 16;
+const IDEMPOTENCY_TTL: Duration = Duration::from_secs(60);
+
+/// Pure backpressure recommendation for PersonalAgent routing decisions.
+pub fn compute_recommended_action(
+    vram_pct: f32,
+    ram_pct: f32,
+    gpu_pct: f32,
+    running_cnt: usize,
+    eff_max_renders: usize,
+) -> &'static str {
+    if vram_pct >= 90.0 || ram_pct >= 92.0 || (gpu_pct >= 98.0 && running_cnt >= 1) {
+        "defer"
+    } else if running_cnt >= eff_max_renders.max(1) {
+        "queue"
+    } else {
+        "accept"
+    }
+}
+
+fn check_idempotency(
+    cache: &Mutex<HashMap<String, (Instant, (u16, Value))>>,
+    payload: &Value,
+) -> Option<(u16, Value)> {
+    let rid = payload
+        .get("request_id")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim())
+        .unwrap_or("");
+    if rid.is_empty() {
+        return None;
+    }
+    let mut map = cache.lock().ok()?;
+    map.retain(|_, (ts, _)| ts.elapsed() < IDEMPOTENCY_TTL);
+    map.get(rid).map(|(_, resp)| resp.clone())
+}
+
+fn store_idempotency(
+    cache: &Mutex<HashMap<String, (Instant, (u16, Value))>>,
+    payload: &Value,
+    resp: &(u16, Value),
+) {
+    let rid = payload
+        .get("request_id")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim())
+        .unwrap_or("");
+    if rid.is_empty() || resp.0 >= 500 {
+        return;
+    }
+    if let Ok(mut map) = cache.lock() {
+        map.insert(rid.to_string(), (Instant::now(), resp.clone()));
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BridgeInstanceInfo {
@@ -59,6 +113,7 @@ pub struct AgentBridgeContext {
     pub on_submit_job: Arc<dyn Fn(String) + Send + Sync>,
     pub agent_home: PathBuf,
     pub token_override: Option<String>,
+    pub idempotency_cache: Mutex<HashMap<String, (Instant, (u16, Value))>>,
 }
 
 /// Resolve `PERSONAL_AGENT_HOME` (fallback `~/.personal-agent`).
@@ -513,6 +568,34 @@ async fn handle_request(
     };
 
     match (method, path) {
+        ("GET", "/capabilities") => (
+            200,
+            json!({
+                "ok": true,
+                "app": "jkrender",
+                "app_name": "RENDER+",
+                "version": env!("CARGO_PKG_VERSION"),
+                "protocol_version": "2.0",
+                "features": ["dry_run", "state_hash", "backup", "idempotency_request_id", "backpressure_hint", "async_jobs"],
+                "endpoints": [
+                    { "method": "GET", "path": "/health", "risk_tier": 0 },
+                    { "method": "GET", "path": "/capabilities", "risk_tier": 0 },
+                    { "method": "GET", "path": "/status", "risk_tier": 0 },
+                    { "method": "GET", "path": "/jobs", "risk_tier": 0 },
+                    { "method": "GET", "path": "/jobs/status", "risk_tier": 0 },
+                    { "method": "GET", "path": "/jobs/log_tail", "risk_tier": 0 },
+                    { "method": "POST", "path": "/preflight", "risk_tier": 0 },
+                    { "method": "GET", "path": "/live_nuke", "risk_tier": 0 },
+                    { "method": "POST", "path": "/jobs/add", "risk_tier": 1 },
+                    { "method": "POST", "path": "/jobs/pause", "risk_tier": 1 },
+                    { "method": "POST", "path": "/jobs/cancel", "risk_tier": 1 },
+                    { "method": "POST", "path": "/jobs/submit", "risk_tier": 2 },
+                    { "method": "POST", "path": "/jobs/remove", "risk_tier": 2 },
+                    { "method": "POST", "path": "/jobs/autofix_write", "risk_tier": 2 }
+                ],
+                "limits": { "max_concurrent_conns": MAX_CONCURRENT_CONNS, "max_body_bytes": MAX_BODY_BYTES, "idempotency_ttl_secs": 60 },
+            }),
+        ),
         ("GET", "/health") => (
             200,
             json!({
@@ -525,22 +608,40 @@ async fn handle_request(
         ),
         ("GET", "/status") => {
             let hw = ctx.latest_hw.lock().map(|h| h.clone()).unwrap_or_default();
+            let cfg_max_r = ctx.settings.lock().map(|s| s.max_renders.max(1) as usize).unwrap_or(2);
+            let ser_single = ctx.manager.serialize_single.load(Ordering::Relaxed);
+            let eff_max_r = if ser_single { 1 } else { cfg_max_r };
             let (mut total, mut ready, mut waiting, mut rendering, mut paused, mut done, mut failed, mut stopped) =
                 (0usize, 0, 0, 0, 0, 0, 0, 0);
+            let mut pending_frames = 0usize;
             if let Ok(jobs) = ctx.manager.jobs.lock() {
                 total = jobs.len();
                 for j in jobs.iter() {
                     match j.state {
-                        RenderState::Ready => ready += 1,
-                        RenderState::Waiting => waiting += 1,
-                        RenderState::Starting | RenderState::Rendering | RenderState::Finishing => rendering += 1,
-                        RenderState::Paused => paused += 1,
+                        RenderState::Ready => {
+                            ready += 1;
+                            pending_frames += j.frames_total.saturating_sub(j.frames_done);
+                        }
+                        RenderState::Waiting => {
+                            waiting += 1;
+                            pending_frames += j.frames_total.saturating_sub(j.frames_done);
+                        }
+                        RenderState::Starting | RenderState::Rendering | RenderState::Finishing => {
+                            rendering += 1;
+                            pending_frames += j.frames_total.saturating_sub(j.frames_done);
+                        }
+                        RenderState::Paused => {
+                            paused += 1;
+                            pending_frames += j.frames_total.saturating_sub(j.frames_done);
+                        }
                         RenderState::Done => done += 1,
                         RenderState::Failed => failed += 1,
                         RenderState::Stopped => stopped += 1,
                     }
                 }
             }
+            let recommended = compute_recommended_action(hw.vram_pct, hw.ram_pct, hw.gpu_pct, rendering + paused, eff_max_r);
+            let eta_secs = estimate_batch_eta_secs(pending_frames, &load_history(), 2.0).round() as u64;
             (
                 200,
                 json!({
@@ -549,11 +650,15 @@ async fn handle_request(
                     "app_name": "RENDER+",
                     "version": env!("CARGO_PKG_VERSION"),
                     "state_hash": compute_queue_state_hash(&ctx.manager),
-                    "serialize_single": ctx.manager.serialize_single.load(Ordering::Relaxed),
+                    "serialize_single": ser_single,
+                    "recommended_action": recommended,
+                    "eta_secs": eta_secs,
+                    "pending_frames": pending_frames,
                     "hardware": {
                         "cpu_pct": hw.cpu_pct,
                         "ram_used_gb": hw.ram_used_gb,
                         "ram_total_gb": hw.ram_total_gb,
+                        "ram_pct": hw.ram_pct,
                         "gpu_name": hw.gpu_name,
                         "gpu_pct": hw.gpu_pct,
                         "vram_used_mb": hw.vram_used_mb,
@@ -733,7 +838,50 @@ async fn handle_request(
             }
             (200, json!({ "ok": true, "count": list.len(), "sessions": list }))
         }
+        ("POST", "/jobs/autofix_write") => {
+            if let Some(cached) = check_idempotency(&ctx.idempotency_cache, &payload) {
+                return cached;
+            }
+            let current_hash = compute_queue_state_hash(&ctx.manager);
+            if let Some(resp) = check_state_hash(&payload, &current_hash) {
+                return resp;
+            }
+            let dry_run = payload.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(true);
+            let script_path = payload.get("script_path").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let old_out = payload.get("old_output").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let new_out = payload.get("new_output").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            if script_path.is_empty() || old_out.is_empty() || new_out.is_empty() || !Path::new(&script_path).is_file() {
+                return (400, json!({ "ok": false, "error": "Provide existing script_path, old_output, and new_output" }));
+            }
+            let actions = vec![format!("Patch Write output in '{script_path}': '{old_out}' -> '{new_out}' (backup .autofix_bak)")];
+            if dry_run {
+                return (
+                    200,
+                    json!({
+                        "ok": true, "dry_run": true, "actions": actions, "risk_tier": 2,
+                        "state_hash": current_hash, "backup_path": format!("{script_path}.autofix_bak"),
+                    }),
+                );
+            }
+            let resp = match patch_write_file_in_nk(Path::new(&script_path), &old_out, &new_out, true) {
+                Ok(changed) => (
+                    200,
+                    json!({
+                        "ok": true, "dry_run": false, "changed": changed,
+                        "actions": actions, "risk_tier": 2,
+                        "state_hash": compute_queue_state_hash(&ctx.manager),
+                        "backup_path": format!("{script_path}.autofix_bak"),
+                    }),
+                ),
+                Err(e) => (400, json!({ "ok": false, "error": e })),
+            };
+            store_idempotency(&ctx.idempotency_cache, &payload, &resp);
+            resp
+        }
         ("POST", "/jobs/add") => {
+            if let Some(cached) = check_idempotency(&ctx.idempotency_cache, &payload) {
+                return cached;
+            }
             let current_hash = compute_queue_state_hash(&ctx.manager);
             if let Some(resp) = check_state_hash(&payload, &current_hash) {
                 return resp;
@@ -808,7 +956,7 @@ async fn handle_request(
             ) {
                 Ok(job) => {
                     (ctx.on_queue_changed)();
-                    (
+                    let resp = (
                         200,
                         json!({
                             "ok": true,
@@ -822,7 +970,9 @@ async fn handle_request(
                             "backup_path": backup_path,
                             "details": { "frames_total": job.frames_total, "nuke_exe": job.nuke_exe },
                         }),
-                    )
+                    );
+                    store_idempotency(&ctx.idempotency_cache, &payload, &resp);
+                    resp
                 }
                 Err(e) => (400, json!({ "ok": false, "error": e })),
             }
@@ -1346,6 +1496,7 @@ mod tests {
             }),
             agent_home: tmp.to_path_buf(),
             token_override: Some(token.into()),
+            idempotency_cache: Mutex::new(HashMap::new()),
         })
     }
 
@@ -1381,6 +1532,19 @@ mod tests {
                 .as_u16(),
             200
         );
+        let caps: Value = client
+            .get(format!("{base}/capabilities"))
+            .header("X-Agent-Token", "secret-token-123")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(caps["protocol_version"], "2.0");
+        assert_eq!(compute_recommended_action(95.0, 50.0, 50.0, 1, 2), "defer");
+        assert_eq!(compute_recommended_action(50.0, 50.0, 50.0, 2, 2), "queue");
+        assert_eq!(compute_recommended_action(50.0, 50.0, 50.0, 0, 2), "accept");
         for forbidden in ["/exec", "/shell", "/eval"] {
             assert_eq!(
                 client

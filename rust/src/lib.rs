@@ -39,6 +39,7 @@ use crate::net::agent_bridge::{
     load_bridge_token, notify_agent_unregister, resolve_agent_home, resolve_personal_agent_url,
     start_agent_bridge, unregister_instance_from_disk, AgentBridgeContext,
 };
+use crate::net::app_vault::{check_for_update, download_verified_update, UpdateCheckResult};
 use crate::net::farm::{
     collect_node_profile, install_slave_service, scan_lan_udp, send_notification,
     spawn_mobile_web_monitor, spawn_slave_beacon_and_server, FarmNodeInfo,
@@ -1638,6 +1639,20 @@ async fn expand_output_frame(pattern: String, frame: i64) -> Result<String, Stri
     Ok(expand_frame_path(&pattern, frame, "main"))
 }
 
+#[tauri::command]
+async fn appvault_check_update() -> Result<UpdateCheckResult, String> {
+    Ok(check_for_update("RenderPlus", env!("CARGO_PKG_VERSION")).await)
+}
+
+#[tauri::command]
+async fn appvault_download_update(
+    version: String,
+    filename: String,
+    expected_sha256: String,
+) -> Result<String, String> {
+    download_verified_update("RenderPlus", &version, &filename, &expected_sha256).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let settings = fs::read_to_string(settings_file())
@@ -1731,6 +1746,7 @@ pub fn run() {
                 }),
                 agent_home: resolve_agent_home(),
                 token_override: None,
+                idempotency_cache: Mutex::new(std::collections::HashMap::new()),
             });
             let bridge_port: u16 = std::env::var("JKRENDER_BRIDGE_PORT")
                 .ok()
@@ -1897,6 +1913,8 @@ pub fn run() {
             browse_nuke_executable,
             detect_nuke_major,
             expand_output_frame,
+            appvault_check_update,
+            appvault_download_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running RENDER+");
