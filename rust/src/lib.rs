@@ -10,7 +10,8 @@ use crate::core::ipc_bus::{Throttle, DEFAULT_INTERVAL};
 use crate::core::models::{RenderState, ScriptInfo, SessionState, Settings};
 use crate::core::paths::{
     app_root, atomic_write_string, discover_nuke_executables, discover_openrv, find_ffmpeg,
-    nuke_major_version, presets_file, queue_file, session_file, settings_file,
+    nuke_major_version, presets_file, queue_file, resolve_nuke_exe_for_script, session_file,
+    settings_file,
 };
 use crate::core::process::silent;
 use crate::core::theme_sync::{read_shared_theme, start_theme_watcher, SharedThemePayload};
@@ -24,7 +25,9 @@ use crate::engine::frame_spec::{expand_frame_path, parse_frames};
 use crate::engine::local_cache::{pre_localize_and_heal, pre_localize_script_reads};
 use crate::engine::nk_parser::parse_nk_file;
 use crate::engine::preflight::{patch_write_file_in_nk, validate_nk_script, PreflightResult};
-use crate::engine::scheduler::{run_job_workers, RenderJobState, RenderManager};
+use crate::engine::scheduler::{
+    run_job_workers, should_yield_heavy_concurrent_movie, RenderJobState, RenderManager,
+};
 use crate::hw::live_nuke::{
     detect_os_nuke_sessions, install_nuke_hook, probe_tier1_bridges, LiveNukeSession,
 };
@@ -32,6 +35,10 @@ use crate::hw::telemetry::{
     sample_hardware_fast, spawn_gpu_stream, GpuMetrics, HardwareSnapshot,
 };
 use crate::hw::turbo::{activate_turbo, compute_smart_hw_plan, restore_idle, SmartHwPlan};
+use crate::net::agent_bridge::{
+    load_bridge_token, notify_agent_unregister, resolve_agent_home, resolve_personal_agent_url,
+    start_agent_bridge, unregister_instance_from_disk, AgentBridgeContext,
+};
 use crate::net::farm::{
     collect_node_profile, install_slave_service, scan_lan_udp, send_notification,
     spawn_mobile_web_monitor, spawn_slave_beacon_and_server, FarmNodeInfo,
@@ -53,12 +60,14 @@ use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, 
 use uuid::Uuid;
 
 pub struct AppState {
-    pub settings: Mutex<Settings>,
+    pub settings: Arc<Mutex<Settings>>,
     pub session: Mutex<SessionState>,
     pub manager: Arc<RenderManager>,
     pub throttle: Arc<Throttle>,
     pub kitsu_session: Arc<tokio::sync::Mutex<Option<KitsuSessionInfo>>>,
     pub latest_hw: Arc<Mutex<HardwareSnapshot>>,
+    pub gpu_shared: Arc<Mutex<GpuMetrics>>,
+    pub bridge_instance_id: Arc<Mutex<Option<String>>>,
     pub slave_active: Arc<AtomicBool>,
     pub slave_idle_only: Arc<AtomicBool>,
     pub web_monitor_active: Arc<AtomicBool>,
@@ -395,6 +404,28 @@ async fn autofix_write_path(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn collect_configured_nuke_exes(settings: &Settings) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut push_unique = |raw: &str| {
+        let p = raw.trim().replace('\\', "/");
+        if !p.is_empty() && !out.iter().any(|x: &String| x.eq_ignore_ascii_case(&p)) {
+            out.push(p);
+        }
+    };
+    push_unique(&settings.nuke_executable);
+    for s in &settings.nuke_executables {
+        push_unique(s);
+    }
+    if let Some(arr) = settings.extra.get("nuke_executables").and_then(|v| v.as_array()) {
+        for v in arr {
+            if let Some(s) = v.as_str() {
+                push_unique(s);
+            }
+        }
+    }
+    out
+}
+
 #[tauri::command]
 async fn add_job_from_script(
     name: String,
@@ -432,6 +463,28 @@ async fn add_job_from_script(
     }
 
     let cfg_s = state.settings.lock().map_err(|e| e.to_string())?.clone();
+    let auto_match_nuke = cfg_s
+        .extra
+        .get("auto_match_nuke_version")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let mut resolved_exe = nuke_exe;
+    let mut init_logs = vec!["Added to RENDER+ queue".to_string()];
+    if auto_match_nuke && Path::new(&script).is_file() {
+        let configured = collect_configured_nuke_exes(&cfg_s);
+        let fallback = if !resolved_exe.trim().is_empty() {
+            resolved_exe.clone()
+        } else {
+            cfg_s.nuke_executable.clone()
+        };
+        let res = resolve_nuke_exe_for_script(Path::new(&script), &configured, &fallback);
+        if !res.exe.is_empty() {
+            resolved_exe = res.exe;
+        }
+        if !res.note.is_empty() {
+            init_logs.push(res.note);
+        }
+    }
     let mut jobs = state.manager.jobs.lock().map_err(|e| e.to_string())?;
     let number = jobs.len() + 1;
     let mut job = RenderJobState {
@@ -440,7 +493,7 @@ async fn add_job_from_script(
         name,
         script,
         snapshot: snap.to_string_lossy().replace('\\', "/"),
-        nuke_exe,
+        nuke_exe: resolved_exe,
         range_text: effective_range,
         first,
         last,
@@ -463,7 +516,7 @@ async fn add_job_from_script(
         frames: BTreeMap::new(),
         chunks: Vec::new(),
         workers: Vec::new(),
-        logs: vec!["Added to RENDER+ queue".into()],
+        logs: init_logs,
         script_mtime: 0,
         started_at: None,
         ended_at: None,
@@ -486,10 +539,15 @@ fn spawn_job_execution(
     jid: String,
     settings: Settings,
     mgr: Arc<RenderManager>,
+    gpu_shared: Arc<Mutex<GpuMetrics>>,
     th: Arc<Throttle>,
     kitsu_session: Arc<tokio::sync::Mutex<Option<KitsuSessionInfo>>>,
     app: AppHandle,
 ) {
+    let Some(run_guard) = mgr.acquire_job_run_guard(&jid) else {
+        // Prevent double-submit / overlapping worker pools for the same job_id.
+        return;
+    };
     let stop_flag = Arc::new(AtomicBool::new(false));
     let pause_flag = Arc::new(AtomicBool::new(false));
     if let Ok(mut sf) = mgr.stop_flags.lock() {
@@ -499,6 +557,7 @@ fn spawn_job_execution(
         pf.insert(jid.clone(), Arc::clone(&pause_flag));
     }
     std::thread::spawn(move || {
+        let _run_guard = run_guard;
         let mgr_u = Arc::clone(&mgr);
         let th_u = Arc::clone(&th);
         let app_u = app.clone();
@@ -508,6 +567,7 @@ fn spawn_job_execution(
             jid.clone(),
             settings.clone(),
             Arc::clone(&mgr),
+            Arc::clone(&gpu_shared),
             stop_flag.clone(),
             pause_flag,
             Arc::new(move || {
@@ -595,7 +655,11 @@ fn spawn_job_execution(
 
             // 2. Promote Waiting shots (always) and Ready shots (if auto_next) up to `max_renders`
             let mut promoted_ids = Vec::new();
-            let max_r = settings.max_renders.max(1) as usize;
+            let max_r = if mgr.serialize_single.load(Ordering::Relaxed) {
+                1
+            } else {
+                settings.max_renders.max(1) as usize
+            };
             if let Ok(mut list) = mgr.jobs.lock() {
                 loop {
                     let running_cnt = list
@@ -618,14 +682,15 @@ fn spawn_job_execution(
                     };
                     if let Some(j) = list.iter_mut().find(|x| x.id == nid) {
                         RenderManager::refresh_from_nk(j);
-                        RenderManager::scan_disk_frames(j, false);
+                        let force_full = j.is_movie();
+                        RenderManager::scan_disk_frames(j, force_full);
                         let rem: Vec<i64> = j
                             .frames
                             .iter()
-                            .filter(|(_, r)| r.state == "queued" || r.state == "failed")
+                            .filter(|(_, r)| force_full || r.state == "queued" || r.state == "failed")
                             .map(|(&f, _)| f)
                             .collect();
-                        j.chunks = RenderManager::build_chunks(&rem, j.chunk_size);
+                        j.chunks = RenderManager::build_chunks_for_job(j, &rem, j.chunk_size);
                         j.workers.clear();
                         j.state = RenderState::Rendering;
                         j.started_at = Some(
@@ -674,6 +739,7 @@ fn spawn_job_execution(
                         nid,
                         settings.clone(),
                         Arc::clone(&mgr),
+                        Arc::clone(&gpu_shared),
                         Arc::clone(&th),
                         Arc::clone(&kitsu_session),
                         app.clone(),
@@ -690,6 +756,7 @@ fn spawn_job_execution(
             .map(|list| list.iter().any(|j| j.state.is_active()))
             .unwrap_or(false);
         if !any_active {
+            mgr.serialize_single.store(false, Ordering::Relaxed);
             if settings.turbo_enabled {
                 let _ = restore_idle(450);
             }
@@ -706,7 +773,11 @@ async fn start_render_jobs(
     app: AppHandle,
 ) -> Result<usize, String> {
     let settings = state.settings.lock().map_err(|e| e.to_string())?.clone();
-    let max_r = settings.max_renders.max(1) as usize;
+    let max_r = if state.manager.serialize_single.load(Ordering::Relaxed) {
+        1
+    } else {
+        settings.max_renders.max(1) as usize
+    };
     let mut jobs_to_run = Vec::new();
     {
         let mut jobs = state.manager.jobs.lock().map_err(|e| e.to_string())?;
@@ -724,15 +795,30 @@ async fn start_render_jobs(
             if ids.contains(&j.id) && (j.state.is_startable() || j.state == RenderState::Waiting) {
                 if slots > 0 {
                     RenderManager::refresh_from_nk(j);
-                    let rerender_all = all_frames_again || j.state == RenderState::Done;
+                    let auto_match_nuke = settings
+                        .extra
+                        .get("auto_match_nuke_version")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(true);
+                    if auto_match_nuke && Path::new(&j.script).is_file() {
+                        let configured = collect_configured_nuke_exes(&settings);
+                        let res = resolve_nuke_exe_for_script(Path::new(&j.script), &configured, &j.nuke_exe);
+                        if !res.exe.is_empty() && res.exe != j.nuke_exe {
+                            j.nuke_exe = res.exe;
+                        }
+                        if !res.note.is_empty() && j.logs.last().map(|l| l.as_str()) != Some(res.note.as_str()) {
+                            j.logs.push(res.note);
+                        }
+                    }
+                    let rerender_all = all_frames_again || j.state == RenderState::Done || j.is_movie();
                     RenderManager::scan_disk_frames(j, rerender_all);
                     let rem: Vec<i64> = j
                         .frames
                         .iter()
-                        .filter(|(_, r)| r.state == "queued" || r.state == "failed")
+                        .filter(|(_, r)| rerender_all || r.state == "queued" || r.state == "failed")
                         .map(|(&f, _)| f)
                         .collect();
-                    j.chunks = RenderManager::build_chunks(&rem, j.chunk_size);
+                    j.chunks = RenderManager::build_chunks_for_job(j, &rem, j.chunk_size);
                     j.workers.clear();
                     j.state = RenderState::Rendering;
                     j.started_at = Some(
@@ -763,6 +849,7 @@ async fn start_render_jobs(
             jid,
             settings.clone(),
             Arc::clone(&state.manager),
+            Arc::clone(&state.gpu_shared),
             Arc::clone(&state.throttle),
             Arc::clone(&state.kitsu_session),
             app.clone(),
@@ -794,13 +881,9 @@ async fn pause_render_jobs(ids: Vec<String>, state: State<'_, AppState>, app: Ap
 
 #[tauri::command]
 async fn stop_render_jobs(ids: Vec<String>, state: State<'_, AppState>, app: AppHandle) -> Result<(), String> {
-    if let Ok(sf) = state.manager.stop_flags.lock() {
-        for id in &ids {
-            if let Some(flag) = sf.get(id) {
-                flag.store(true, Ordering::Relaxed);
-            }
-        }
-    }
+    let mgr = Arc::clone(&state.manager);
+    let ids_c = ids.clone();
+    let _ = tokio::task::spawn_blocking(move || mgr.stop_and_kill_jobs(&ids_c)).await;
     if let Ok(mut jobs) = state.manager.jobs.lock() {
         for j in jobs.iter_mut() {
             if ids.contains(&j.id) && j.state.is_active() {
@@ -948,6 +1031,19 @@ async fn update_job_params(
 
 #[tauri::command]
 async fn remove_jobs(ids: Vec<String>, state: State<'_, AppState>, app: AppHandle) -> Result<(), String> {
+    let mgr = Arc::clone(&state.manager);
+    let ids_c = ids.clone();
+    let _ = tokio::task::spawn_blocking(move || mgr.stop_and_kill_jobs(&ids_c)).await;
+    if let Ok(mut sf) = state.manager.stop_flags.lock() {
+        for id in &ids {
+            sf.remove(id);
+        }
+    }
+    if let Ok(mut pf) = state.manager.pause_flags.lock() {
+        for id in &ids {
+            pf.remove(id);
+        }
+    }
     {
         let mut jobs = state.manager.jobs.lock().map_err(|e| e.to_string())?;
         jobs.retain(|j| !ids.contains(&j.id));
@@ -1263,9 +1359,21 @@ async fn export_review_mp4(
 
 #[tauri::command]
 async fn detect_live_nuke() -> Result<Vec<LiveNukeSession>, String> {
-    let mut list = probe_tier1_bridges().await;
-    if list.is_empty() {
-        list = detect_os_nuke_sessions();
+    let (mut list, os_res) = tokio::join!(
+        probe_tier1_bridges(),
+        tokio::task::spawn_blocking(detect_os_nuke_sessions)
+    );
+    let seen_pids: std::collections::HashSet<u32> = list
+        .iter()
+        .map(|s| s.pid)
+        .filter(|&p| p > 0)
+        .collect();
+    if let Ok(os_list) = os_res {
+        for s in os_list {
+            if s.pid == 0 || !seen_pids.contains(&s.pid) {
+                list.push(s);
+            }
+        }
     }
     Ok(list)
 }
@@ -1554,19 +1662,34 @@ pub fn run() {
 
     let mgr_bg = Arc::clone(&manager);
     let mgr_mon = Arc::clone(&manager);
+    let mgr_bridge = Arc::clone(&manager);
     let hw_bg = Arc::clone(&latest_hw);
+    let hw_bridge = Arc::clone(&latest_hw);
+    let settings_arc = Arc::new(Mutex::new(settings));
+    let settings_bridge = Arc::clone(&settings_arc);
+    let throttle_arc = Arc::new(Throttle::new());
+    let throttle_bridge = Arc::clone(&throttle_arc);
+    let kitsu_arc = Arc::new(tokio::sync::Mutex::new(None));
+    let kitsu_bridge = Arc::clone(&kitsu_arc);
+    let bridge_instance_id = Arc::new(Mutex::new(None));
+    let bridge_iid_setup = Arc::clone(&bridge_instance_id);
     let sa_setup = Arc::clone(&slave_active);
     let si_setup = Arc::clone(&slave_idle_only);
     let wm_setup = Arc::clone(&web_monitor_active);
+    let gpu_shared = Arc::new(Mutex::new(GpuMetrics::default()));
+    let gpu_bg = Arc::clone(&gpu_shared);
+    let gpu_bridge = Arc::clone(&gpu_shared);
 
     tauri::Builder::default()
         .manage(AppState {
-            settings: Mutex::new(settings),
+            settings: settings_arc,
             session: Mutex::new(session.clone()),
             manager,
-            throttle: Arc::new(Throttle::new()),
-            kitsu_session: Arc::new(tokio::sync::Mutex::new(None)),
+            throttle: throttle_arc,
+            kitsu_session: kitsu_arc,
             latest_hw,
+            gpu_shared,
+            bridge_instance_id,
             slave_active,
             slave_idle_only,
             web_monitor_active,
@@ -1577,6 +1700,49 @@ pub fn run() {
             start_theme_watcher(app.handle().clone());
             spawn_slave_beacon_and_server(slave_port, sa_setup, si_setup);
             spawn_mobile_web_monitor(web_mon_port, mgr_mon, wm_setup);
+
+            // PersonalAgent authenticated localhost HTTP bridge (127.0.0.1:0 ephemeral).
+            let app_br_q = app.handle().clone();
+            let mgr_br_q = Arc::clone(&mgr_bridge);
+            let app_br_s = app.handle().clone();
+            let mgr_br_s = Arc::clone(&mgr_bridge);
+            let set_br_s = Arc::clone(&settings_bridge);
+            let gpu_br_s = Arc::clone(&gpu_bridge);
+            let th_br_s = Arc::clone(&throttle_bridge);
+            let ks_br_s = Arc::clone(&kitsu_bridge);
+            let bridge_ctx = Arc::new(AgentBridgeContext {
+                manager: mgr_bridge,
+                settings: settings_bridge,
+                latest_hw: hw_bridge,
+                on_queue_changed: Arc::new(move || {
+                    emit_jobs_snapshot(&app_br_q, &mgr_br_q);
+                }),
+                on_submit_job: Arc::new(move |jid| {
+                    let s = set_br_s.lock().map(|g| g.clone()).unwrap_or_default();
+                    spawn_job_execution(
+                        jid,
+                        s,
+                        Arc::clone(&mgr_br_s),
+                        Arc::clone(&gpu_br_s),
+                        Arc::clone(&th_br_s),
+                        Arc::clone(&ks_br_s),
+                        app_br_s.clone(),
+                    );
+                }),
+                agent_home: resolve_agent_home(),
+                token_override: None,
+            });
+            let bridge_port: u16 = std::env::var("JKRENDER_BRIDGE_PORT")
+                .ok()
+                .and_then(|v| v.trim().parse::<u16>().ok())
+                .unwrap_or(0);
+            tauri::async_runtime::spawn(async move {
+                if let Ok((iid, _port, _handle)) = start_agent_bridge(bridge_ctx, bridge_port).await {
+                    if let Ok(mut g) = bridge_iid_setup.lock() {
+                        *g = Some(iid);
+                    }
+                }
+            });
             if let Some(win) = app.get_webview_window("main") {
                 if let (Some(w), Some(h)) = (session.win_w, session.win_h) {
                     let _ = win.set_size(PhysicalSize::new(w.max(960), h.max(640)));
@@ -1592,19 +1758,52 @@ pub fn run() {
                 }
             }
             let app_t = app.handle().clone();
-            let gpu_shared = Arc::new(Mutex::new(GpuMetrics::default()));
-            spawn_gpu_stream(Arc::clone(&gpu_shared));
+            spawn_gpu_stream(Arc::clone(&gpu_bg));
             std::thread::spawn(move || {
                 let mut sys = System::new_all();
                 let mut nets = Networks::new_with_refreshed_list();
                 let mut disks = Disks::new_with_refreshed_list();
+                let mut heavy_mov_gpu_streak = 0u32;
                 loop {
                     std::thread::sleep(std::time::Duration::from_secs(1));
                     let pids = mgr_bg.all_worker_pids();
-                    let (snap, wstats) = sample_hardware_fast(&mut sys, &mut nets, &mut disks, &gpu_shared, &pids, 1.0);
+                    let (snap, wstats) = sample_hardware_fast(&mut sys, &mut nets, &mut disks, &gpu_bg, &pids, 1.0);
                     mgr_bg.update_worker_metrics(&wstats, snap.gpu_pct, snap.vram_used_mb / 1024.0);
                     if let Ok(mut g) = hw_bg.lock() {
                         *g = snap.clone();
+                    }
+                    let active_snap: Vec<(String, bool, usize, usize)> = mgr_bg
+                        .jobs
+                        .lock()
+                        .map(|list| {
+                            list.iter()
+                                .filter(|j| j.state == RenderState::Rendering)
+                                .map(|j| (j.id.clone(), j.is_movie(), j.frames_done, j.frames_total))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let has_mov = active_snap.iter().any(|(_, m, _, _)| *m);
+                    let slow_cnt = active_snap
+                        .iter()
+                        .filter(|(_, _, d, t)| (*d as f64) / ((*t).max(1) as f64) < 0.10)
+                        .count();
+                    if active_snap.len() >= 2 && has_mov && snap.gpu_pct >= 98.0 && slow_cnt >= 2 {
+                        heavy_mov_gpu_streak = heavy_mov_gpu_streak.saturating_add(1);
+                    } else {
+                        heavy_mov_gpu_streak = 0;
+                    }
+                    if let Some(victim_id) =
+                        should_yield_heavy_concurrent_movie(snap.gpu_pct, heavy_mov_gpu_streak, &active_snap)
+                    {
+                        heavy_mov_gpu_streak = 0;
+                        mgr_bg.yield_job_to_waiting(
+                            &victim_id,
+                            &format!(
+                                "[GPU Guard] GPU {:.0}% for 30s with 2+ heavy shots <10% -> yielded shot to Waiting (1 shot at a time)",
+                                snap.gpu_pct
+                            ),
+                        );
+                        emit_jobs_snapshot(&app_t, &mgr_bg);
                     }
                     let _ = app_t.emit("hw-telemetry", &snap);
                 }
@@ -1615,6 +1814,15 @@ pub fn run() {
             if let WindowEvent::CloseRequested { .. } = event {
                 let app = win.app_handle();
                 if let Some(st) = app.try_state::<AppState>() {
+                    if let Some(iid) = st.bridge_instance_id.lock().ok().and_then(|mut g| g.take()) {
+                        let home = resolve_agent_home();
+                        unregister_instance_from_disk(&home, &iid);
+                        let agent_url = resolve_personal_agent_url(&home);
+                        let token = load_bridge_token(&home);
+                        tauri::async_runtime::spawn(async move {
+                            notify_agent_unregister(&agent_url, &token, &iid).await;
+                        });
+                    }
                     st.manager.save_queue();
                     if let Ok(s) = st.settings.lock() {
                         let _ = atomic_write_string(&settings_file(), &s.to_json());

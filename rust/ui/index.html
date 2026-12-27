@@ -32,7 +32,7 @@
         <button id="btnBatchShots" class="btn">Batch Shots…</button>
       </div>
       <span class="bar-sep"></span>
-      <button id="btnPublish" class="btn btn-publish">Publish</button>
+      <button id="btnPublish" class="btn btn-publish">Send To Data</button>
       <span class="dim full-only">Drop .nk / folders anywhere to add renders</span>
       <span class="spacer"></span>
       <button id="kitsuBadge" class="badge-dim kitsu-btn" title="Click to Login / Select Kitsu Project">KITSU: Offline</button>
@@ -410,6 +410,8 @@
                   <h4>Performance and Optimization</h4>
                   <div class="set-row"><span>Use GPU</span><input id="setUseGpu" class="toggle" type="checkbox" checked /></div>
                   <div class="dim">Kronos, ZDefocus, Denoise ... on the graphics card. Each process takes its own VRAM.</div>
+                  <div class="set-row"><span>Auto Adaptive VRAM Guard &amp; Fast-Path</span><input id="setAdaptiveVram" class="toggle" type="checkbox" checked /></div>
+                  <div class="set-row"><span>VRAM Guard %</span><input id="setVramGuardPct" type="number" min="60" max="95" class="inp-num" value="85" /></div>
                   <div class="set-row"><span>Reload Nuke</span><select id="setFreshChunk" class="inp-sel"><option value="short">When memory is full</option><option value="always">After every chunk</option></select></div>
                   <div class="set-row"><span>Reload after</span><select id="setReloadAfter" class="inp-sel"><option value="frame">Frame</option><option value="chunk">Chunk</option></select></div>
                   <div class="set-row"><span>Reload Nuke at</span><div class="bar-row"><span class="dim">RAM</span><input id="setReloadRam" type="number" min="50" max="98" class="inp-num" value="95" /><span class="dim">VRAM</span><input id="setReloadVram" type="number" min="50" max="98" class="inp-num" value="95" /></div></div>
@@ -422,6 +424,8 @@
                   <h4>Nuke &amp; Live Hook</h4>
                   <div class="set-row"><span>Nuke executable</span><div class="bar-row grow"><input id="setNukeExe" class="inp-txt grow" /><button id="btnAddNukeExe" class="btn btn-sm" type="button" title="Add another Nuke version path">+</button><button id="btnDetectNuke" class="btn btn-sm" type="button">Auto-Detect…</button><button id="btnBrowseNuke" class="btn btn-sm" type="button">Browse…</button></div></div>
                   <div id="nukeExeList" class="nuke-exe-list"></div>
+                  <div class="set-row"><span>Auto-match Nuke version from .nk header</span><input id="setAutoMatchNuke" class="toggle" type="checkbox" checked /></div>
+                  <div class="dim">Reads line 1 (#!) of .nk script; falls back to nearest higher Nuke version if older version is not configured.</div>
                   <div class="set-row"><span>Nuke menu hook</span><div class="bar-row"><button id="btnInstallHook" class="btn btn-sm">Install Nuke Hook</button><span id="lblHookStatus" class="dim"></span></div></div>
                   <div class="set-row"><span>Always on top</span><input id="setAlwaysTop" class="toggle" type="checkbox" /></div>
                   <div class="set-row"><span>Popup when done</span><input id="setShowPopup" class="toggle" type="checkbox" checked /></div>

@@ -50,11 +50,16 @@ function collectSettingsFromDom() {
     soft_gpu_clear: $("setSoftGpu").checked, turbo_enabled: $("setTurbo").checked,
     turbo_gpu_power: Number($("setTurboW").value || 600), turbo_thermal_cutoff: Number($("setThermalCutoff").value || 83),
     turbo_power_plan: $("setTurboPlan").checked, turbo_gpu_lock_clock: $("setTurboClock").checked,
-    use_gpu: $("setUseGpu").checked, fresh_after_chunk: $("setFreshChunk").value,
+    use_gpu: $("setUseGpu").checked,
+    adaptive_vram_guard: $("setAdaptiveVram") ? $("setAdaptiveVram").checked : true,
+    vram_guard_pct: Number(($("setVramGuardPct") && $("setVramGuardPct").value) || 85),
+    fresh_after_chunk: $("setFreshChunk").value,
     reload_after: $("setReloadAfter").value, reload_ram: Number($("setReloadRam").value || 95),
     reload_vram: Number($("setReloadVram").value || 95), reload_hold: Number($("setReloadHold").value || 10),
     kill_ram: Number($("setKillRam").value || 98), kill_vram: Number($("setKillVram").value || 98),
-    nuke_executable: $("setNukeExe").value, nuke_executables: getConfiguredNukeExes(), always_on_top: $("setAlwaysTop").checked,
+    nuke_executable: $("setNukeExe").value, nuke_executables: getConfiguredNukeExes(),
+    auto_match_nuke_version: $("setAutoMatchNuke") ? $("setAutoMatchNuke").checked : true,
+    always_on_top: $("setAlwaysTop").checked,
     show_popup: $("setShowPopup").checked, use_nukex: $("setUseNukex").checked,
     proxy_mode: $("setProxy").checked, use_local_file_cache: $("setLocalFileCache").checked,
     auto_update_localization: $("setAutoLocalize").checked,
@@ -446,7 +451,7 @@ function syncActionButtons() {
   $("btnRenderFarm").disabled = targets.length === 0 || !startable;
   $("btnPause").disabled = !targets.some((j) => j.state === "rendering" || j.state === "paused");
   $("btnStop").disabled = !targets.some((j) => ["rendering", "paused", "waiting", "starting"].includes(j.state));
-  $("btnPublish").textContent = picks.length > 1 ? `Publish (${picks.length})` : "Publish";
+  $("btnPublish").textContent = picks.length > 1 ? `Send To Data (${picks.length})` : "Send To Data";
 }
 
 function fmtDuration(secs) {
@@ -582,19 +587,34 @@ function renderActiveJobViews() {
   const outs = (job.outputs || []).map(([n, p]) => `<li><b>${n}:</b> ${p}</li>`).join("");
   $("detailsHtml").innerHTML = `<h3>${job.name}</h3><p><b>Script:</b> ${job.script}</p><p><b>Snapshot:</b> ${job.snapshot}</p><p><b>Nuke:</b> ${job.nuke_exe}</p><p><b>Range:</b> ${job.range_text} (${job.frames_total} frames) · <b>FPS:</b> ${job.fps}</p><ul>${outs}</ul>`;
 
-  // Log
+  // Log (highlight cache HIT green except path, warnings yellow, errors red)
   const lf = $("selLogFilter").value;
   const lines = (job.logs || []).filter((l) => {
     if (lf === "err") return /error|fail|warn|!!/i.test(l);
     if (lf === "app") return !l.startsWith("[W");
     return true;
   });
-  $("workerLogBox").textContent = lines.join("\n");
+  const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  $("workerLogBox").innerHTML = lines
+    .map((l) => {
+      if (/Local Cache HIT/i.test(l)) {
+        const idx = l.indexOf("(");
+        if (idx > 0) return `<span style="color:#4ade80">${esc(l.slice(0, idx))}</span>${esc(l.slice(idx))}`;
+        return `<span style="color:#4ade80">${esc(l)}</span>`;
+      }
+      if (/warn|\[VRAM Guard\]/i.test(l)) return `<span style="color:#facc15">${esc(l)}</span>`;
+      if (/\b(error|fail|traceback)\b|!!/i.test(l)) return `<span style="color:#f87171">${esc(l)}</span>`;
+      return esc(l);
+    })
+    .join("\n");
   $("workerLogBox").scrollTop = $("workerLogBox").scrollHeight;
 
   // System Process Table
   $("sysProcBody").innerHTML = (job.workers || [])
-    .map((w) => `<tr><td>${w.wid}</td><td>${w.script_name}</td><td>${job.script.split("/").pop()}</td><td>${w.state}</td><td>${w.cpu_pct.toFixed(0)}%</td><td>${w.ram_gb.toFixed(1)} GB</td><td>${w.cache_str}</td><td>${w.gpu_pct.toFixed(0)}%</td><td>${w.vram_gb.toFixed(1)} GB</td><td>${w.frames_done}</td><td>${w.last_frame_secs ? w.last_frame_secs.toFixed(1) + "s" : ""}</td><td>${w.avg_frame_secs ? w.avg_frame_secs.toFixed(1) + "s" : ""}</td><td>${Math.round(Date.now() / 1000 - w.started_at)}s</td></tr>`)
+    .map((w) => {
+      const stStyle = w.state === "vram_wait" ? ' style="color:#f59e0b;font-weight:600"' : "";
+      return `<tr><td>${w.wid}</td><td>${w.script_name}</td><td>${job.script.split("/").pop()}</td><td${stStyle}>${w.state}</td><td>${w.cpu_pct.toFixed(0)}%</td><td>${w.ram_gb.toFixed(1)} GB</td><td>${w.cache_str}</td><td>${w.gpu_pct.toFixed(0)}%</td><td>${w.vram_gb.toFixed(1)} GB</td><td>${w.frames_done}</td><td>${w.last_frame_secs ? w.last_frame_secs.toFixed(1) + "s" : ""}</td><td>${w.avg_frame_secs ? w.avg_frame_secs.toFixed(1) + "s" : ""}</td><td>${Math.round(Date.now() / 1000 - w.started_at)}s</td></tr>`;
+    })
     .join("");
 
   // Slider
@@ -1103,6 +1123,8 @@ async function init() {
   $("setTurboClock").checked = !!s.turbo_gpu_lock_clock;
 
   $("setUseGpu").checked = s.use_gpu !== false;
+  if ($("setAdaptiveVram")) $("setAdaptiveVram").checked = s.adaptive_vram_guard !== false;
+  if ($("setVramGuardPct")) $("setVramGuardPct").value = s.vram_guard_pct || 85;
   $("setFreshChunk").value = s.fresh_after_chunk || "short";
   $("setReloadAfter").value = s.reload_after || "frame";
   $("setReloadRam").value = s.reload_ram || 95;
@@ -1113,6 +1135,7 @@ async function init() {
 
   $("setNukeExe").value = s.nuke_executable || (state.nukeExes[0] || "");
   renderNukeExeList(Array.isArray(s.nuke_executables) ? s.nuke_executables : []);
+  if ($("setAutoMatchNuke")) $("setAutoMatchNuke").checked = s.auto_match_nuke_version !== false;
   $("setAlwaysTop").checked = !!s.always_on_top;
   $("setShowPopup").checked = s.show_popup !== false;
   $("setUseNukex").checked = !!s.use_nukex;
@@ -1227,6 +1250,11 @@ async function init() {
     if (p) openWritePicker(p);
   };
   $("btnLiveNuke").onclick = async () => {
+    const btn = $("btnLiveNuke");
+    if (btn.disabled) return;
+    const origText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Scanning...";
     try {
       const list = await invoke("detect_live_nuke");
       if (!list || !list.length) {
@@ -1255,6 +1283,9 @@ async function init() {
       $("liveNukeModal").classList.remove("hidden");
     } catch (err) {
       alert("From Live Nuke error: " + err);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = origText;
     }
   };
   $("btnClearQueue").onclick = async () => {
@@ -1299,7 +1330,7 @@ async function init() {
     try {
       alert(await invoke("publish_to_kitsu_tools", { shots }));
     } catch (e) {
-      alert("Publish error: " + e);
+      alert("Send To Data error: " + e);
     }
   };
   $("chkAlwaysOnTop").onchange = (e) => {
@@ -1388,7 +1419,7 @@ async function init() {
     invoke("start_render_jobs", { ids, allFramesAgain: false });
   };
   $("btnPause").onclick = () => invoke("pause_render_jobs", { ids: state.jobs.filter((j) => j.state === "rendering" || j.state === "paused").map((j) => j.id) });
-  $("btnStop").onclick = () => invoke("stop_render_jobs", { ids: state.jobs.filter((j) => ["rendering", "paused", "waiting"].includes(j.state)).map((j) => j.id) });
+  $("btnStop").onclick = () => invoke("stop_render_jobs", { ids: state.jobs.filter((j) => ["rendering", "paused", "waiting", "starting", "finishing"].includes(j.state)).map((j) => j.id) });
 
   // WritePicker actions
   $("wpAddQueue").onclick = () => commitWritePicker(false);
@@ -1538,6 +1569,30 @@ async function init() {
   $("btnClearLut").onclick = () => { $("inpLutPath").value = ""; $("chkLutEnable").checked = false; saveSettingsDebounced(); state.selectedFrame && showFramePreview(state.selectedFrame); };
 
   // Batch Scanner + Kitsu Filter
+  const scriptStemFromPath = (p) => String(p || "").replace(/\\/g, "/").split("/").pop().replace(/\.nk(?:nc|ind)?$/i, "");
+  const renderBatchTable = () => {
+    $("batchBody").innerHTML = state.batchRows
+      .map((r, i) => {
+        const vers = Array.isArray(r.versions) && r.versions.length > 1 ? r.versions : null;
+        const verCell = vers
+          ? `<select class="inp-sel batch-ver-sel" data-i="${i}">${vers.map((v) => `<option value="${v.version}" data-path="${v.path}"${v.version === r.selected_version ? " selected" : ""}>v${String(v.version).padStart(2, "0")}</option>`).join("")}</select>`
+          : `v${String(r.selected_version).padStart(2, "0")}`;
+        return `<tr><td><input type="checkbox" data-i="${i}" checked /></td><td>${r.shot}</td><td>${verCell}</td><td class="batch-path-cell" data-i="${i}">${r.selected_path}</td></tr>`;
+      })
+      .join("");
+    $("batchBody").querySelectorAll(".batch-ver-sel").forEach((sel) => {
+      sel.onchange = () => {
+        const idx = Number(sel.dataset.i);
+        const opt = sel.options[sel.selectedIndex];
+        const row = state.batchRows[idx];
+        if (!row || !opt) return;
+        row.selected_version = Number(opt.value);
+        row.selected_path = opt.dataset.path;
+        const pCell = $("batchBody").querySelector(`.batch-path-cell[data-i="${idx}"]`);
+        if (pCell) pCell.textContent = row.selected_path;
+      };
+    });
+  };
   $("btnBatchShots").onclick = () => $("batchModal").classList.remove("hidden");
   $("btnBrowseScanRoot").onclick = async () => { const f = await invoke("browse_file_or_folder", { folder: true }); if (f) { $("inpScanRoot").value = f; saveSessionDebounced(); } };
   $("btnRunBatchScan").onclick = async () => {
@@ -1550,7 +1605,7 @@ async function init() {
       rows = rows.filter((r) => allowed.has(r.shot.toLowerCase()) || [...allowed].some((k) => r.shot.toLowerCase().includes(k)));
     }
     state.batchRows = rows;
-    $("batchBody").innerHTML = state.batchRows.map((r, i) => `<tr><td><input type="checkbox" data-i="${i}" checked /></td><td>${r.shot}</td><td>v${String(r.selected_version).padStart(2, "0")}</td><td>${r.selected_path}</td></tr>`).join("");
+    renderBatchTable();
   };
   $("btnBatchPasteList").onclick = async () => {
     if (!$("txtPasteList").value.trim()) {
@@ -1574,9 +1629,7 @@ async function init() {
       rows.push({ shot, selected_version: ver, selected_path: cleaned });
     }
     state.batchRows = rows;
-    $("batchBody").innerHTML = state.batchRows
-      .map((r, i) => `<tr><td><input type="checkbox" data-i="${i}" checked /></td><td>${r.shot}</td><td>v${String(r.selected_version).padStart(2, "0")}</td><td>${r.selected_path}</td></tr>`)
-      .join("");
+    renderBatchTable();
     $("pasteListModal").classList.add("hidden");
   };
   $("btnBatchKitsuFilter").onclick = async () => {
@@ -1606,7 +1659,7 @@ async function init() {
       const row = state.batchRows[Number(c.dataset.i)];
       const info = await invoke("inspect_nk_script", { path: row.selected_path, includeDisabled: false });
       const j = await invoke("add_job_from_script", {
-        name: row.shot, script: row.selected_path, rangeText: `${info.first_frame}-${info.last_frame}`,
+        name: scriptStemFromPath(row.selected_path), script: row.selected_path, rangeText: `${info.first_frame}-${info.last_frame}`,
         outputs: (info.writes || []).map((w) => [w.name, w.output]), nukeExe: $("setNukeExe").value,
         slate: false, useNukex: !!state.settings.use_nukex, useGpu: !!state.settings.use_gpu,
         proxyMode: !!state.settings.proxy_mode, useLocalFileCache: !!state.settings.use_local_file_cache,
@@ -1866,7 +1919,7 @@ async function init() {
       ["From Live Nuke", "", () => $("btnLiveNuke").click()],
       ["Open .nk Script…", "", () => $("btnOpenNk").click()],
       ["Batch Shot Scanner…", "", () => $("btnBatchShots").click()],
-      ["Publish to Data Kitsu Tools", "", () => $("btnPublish").click()],
+      ["Send To Data (Kitsu Tools)", "", () => $("btnPublish").click()],
       ["Check Frames", "", () => $("btnCheckFrames").click()],
       ["Check Pixels (EXR)", "", () => $("btnCheckPixels").click()],
       ["Open Output Folder", "", () => $("btnOpenFolder").click()],

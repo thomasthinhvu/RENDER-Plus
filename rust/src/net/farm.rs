@@ -142,17 +142,43 @@ pub fn spawn_slave_beacon_and_server(slave_port: u16, active: Arc<AtomicBool>, i
         let Ok(listener) = TcpListener::bind(format!("0.0.0.0:{slave_port}")).await else {
             return;
         };
+        let sem = Arc::new(tokio::sync::Semaphore::new(16));
         loop {
             let Ok((mut stream, _)) = listener.accept().await else {
+                continue;
+            };
+            let Ok(permit) = Arc::clone(&sem).try_acquire_owned() else {
                 continue;
             };
             let act_c = Arc::clone(&active);
             let idle_c = Arc::clone(&idle_only);
             tokio::spawn(async move {
+                let _permit = permit;
                 let mut reader = BufReader::new(&mut stream);
                 let mut req_line = String::new();
-                let _ = reader.read_line(&mut req_line).await;
-                let mut prof = collect_node_profile(slave_port);
+                if tokio::time::timeout(Duration::from_secs(3), reader.read_line(&mut req_line))
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+                let mut prof = tokio::task::spawn_blocking(move || collect_node_profile(slave_port))
+                    .await
+                    .unwrap_or_else(|_| FarmNodeInfo {
+                        name: "Workstation".into(),
+                        os: std::env::consts::OS.to_string(),
+                        ip: "127.0.0.1".into(),
+                        port: slave_port,
+                        cpus: 1,
+                        ram_gb: 0.0,
+                        nuke_version: String::new(),
+                        state: "idle".into(),
+                        enabled: false,
+                        cpu_pct: 0.0,
+                        ram_pct: 0.0,
+                        weight: 1,
+                        idle_only: false,
+                    });
                 prof.enabled = act_c.load(Ordering::Relaxed);
                 prof.idle_only = idle_c.load(Ordering::Relaxed);
                 let body = serde_json::to_string(&prof).unwrap_or_else(|_| "{}".into());
@@ -161,7 +187,7 @@ pub fn spawn_slave_beacon_and_server(slave_port: u16, active: Arc<AtomicBool>, i
                     body.len(),
                     body
                 );
-                let _ = stream.write_all(resp.as_bytes()).await;
+                let _ = tokio::time::timeout(Duration::from_secs(3), stream.write_all(resp.as_bytes())).await;
             });
         }
     });
@@ -229,20 +255,30 @@ pub fn spawn_mobile_web_monitor(port: u16, mgr: Arc<RenderManager>, enabled: Arc
         let Ok(listener) = TcpListener::bind(format!("0.0.0.0:{port}")).await else {
             return;
         };
+        let sem = Arc::new(tokio::sync::Semaphore::new(16));
         loop {
             let Ok((mut stream, _)) = listener.accept().await else {
+                continue;
+            };
+            let Ok(permit) = Arc::clone(&sem).try_acquire_owned() else {
                 continue;
             };
             let mgr_c = Arc::clone(&mgr);
             let en_c = Arc::clone(&enabled);
             tokio::spawn(async move {
+                let _permit = permit;
                 let mut reader = BufReader::new(&mut stream);
                 let mut req_line = String::new();
-                let _ = reader.read_line(&mut req_line).await;
+                if tokio::time::timeout(Duration::from_secs(3), reader.read_line(&mut req_line))
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
                 if !en_c.load(Ordering::Relaxed) {
                     let msg = "Mobile Web Monitor is disabled in RENDER+ Settings.";
-                    let r = format!("HTTP/1.1 503 Service Unavailable\r\nContent-Length: {}\r\n\r\n{}", msg.len(), msg);
-                    let _ = stream.write_all(r.as_bytes()).await;
+                    let r = format!("HTTP/1.1 503 Service Unavailable\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", msg.len(), msg);
+                    let _ = tokio::time::timeout(Duration::from_secs(3), stream.write_all(r.as_bytes())).await;
                     return;
                 }
                 let (ctype, body) = if req_line.starts_with("GET /api/status") {
@@ -274,7 +310,7 @@ pub fn spawn_mobile_web_monitor(port: u16, mgr: Arc<RenderManager>, enabled: Arc
                     body.len(),
                     body
                 );
-                let _ = stream.write_all(resp.as_bytes()).await;
+                let _ = tokio::time::timeout(Duration::from_secs(3), stream.write_all(resp.as_bytes())).await;
             });
         }
     });

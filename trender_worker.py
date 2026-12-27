@@ -11,6 +11,7 @@ Everything it reports to TRender+ starts with "TRD "; all other output is Nuke's
 from __future__ import print_function
 
 import contextlib
+import gc
 import json
 import os
 import sys
@@ -362,7 +363,26 @@ class RenderHooks(object):
         return ran, errors
 
 
-def render_frames(writes, chunk, frames, hooks):
+def _flush_gpu_memory():
+    for fn_name in ("clearBlinkCache",):
+        fn = getattr(nuke, fn_name, None)
+        if fn is not None:
+            try:
+                fn()
+            except Exception:
+                pass
+    try:
+        from nuke import memory2
+        memory2.clearUsage()
+    except Exception:
+        pass
+    try:
+        gc.collect()
+    except Exception:
+        pass
+
+
+def render_frames(writes, chunk, frames, hooks, flush_state=None):
     for frame in frames:
         active = [w for w in writes if in_limit(w, frame)]
         for w in active:
@@ -404,6 +424,8 @@ def render_frames(writes, chunk, frames, hooks):
                 time.sleep(2 * attempt)
         say("FRAME", frame, "%.3f" % (time.time() - started))
         report_frame_hooks(frame)
+        if flush_state and flush_state.get("per_frame"):
+            _flush_gpu_memory()
         say_memory()
     say("CHUNK", chunk)
 
@@ -419,6 +441,13 @@ def render_range(writes, chunk, first, last, hooks):
         clock["t"] = now
 
     for w in writes:
+        try:
+            nuke.frame(first)
+            out_dir = os.path.dirname(w["file"].evaluate() or "")
+            if out_dir and not os.path.isdir(out_dir):
+                os.makedirs(out_dir)
+        except Exception:
+            pass
         nuke.addAfterFrameRender(after_frame, nodeClass=w.Class())
     say("START", first)
     try:
@@ -434,6 +463,14 @@ def render_range(writes, chunk, first, last, hooks):
                 nuke.removeAfterFrameRender(after_frame, nodeClass=w.Class())
             except Exception:
                 pass
+    for w in writes:
+        try:
+            out_path = w["file"].evaluate() or ""
+            if out_path and (not os.path.isfile(out_path) or os.path.getsize(out_path) == 0):
+                say("FAIL", chunk, first, "Movie output file missing or empty: %s" % out_path)
+                return
+        except Exception:
+            pass
     report_frame_hooks()
     say("CHUNK", chunk)
 
@@ -578,7 +615,10 @@ def main():
         keep_in_farm.trender_own = True
         nuke.addBeforeRender(keep_in_farm, nodeClass="Write")
     hooks = RenderHooks(writes, test=bool(test_out))
-    if os.environ.get("TRENDER_FORCE_NODE_GPU") == "1":
+    flush_state = {"per_frame": bool(opts.get("flush_gpu_per_frame", False))}
+    if os.environ.get("TRENDER_DISABLE_NODE_GPU") == "1":
+        _force_disable_gpu_nodes()
+    elif os.environ.get("TRENDER_FORCE_NODE_GPU") == "1":
         _force_enable_gpu_nodes()
     say("READY", "%.2f" % (time.time() - opened))
     hooks.report()  # how many afterRender hooks wait for AFTER
@@ -600,35 +640,52 @@ def main():
                 nuke.scriptOpen(n_script)
                 writes = [nuke.toNode(n) for n in n_writes if nuke.toNode(n) is not None]
                 hooks = RenderHooks(writes, test=bool(test_out))
-                if os.environ.get("TRENDER_FORCE_NODE_GPU") == "1":
+                if os.environ.get("TRENDER_DISABLE_NODE_GPU") == "1":
+                    _force_disable_gpu_nodes()
+                elif os.environ.get("TRENDER_FORCE_NODE_GPU") == "1":
                     _force_enable_gpu_nodes()
                 say("READY", "0.35")
             except Exception as exc:
                 say("ERROR", str(exc).replace("\n", " ")[:300])
                 break
         elif cmd[0] == "RENDER":
-            render_frames(writes, cmd[1], parse_frames(cmd[2]), hooks)
+            render_frames(writes, cmd[1], parse_frames(cmd[2]), hooks, flush_state=flush_state)
         elif cmd[0] == "RANGE":
             render_range(writes, cmd[1], int(cmd[2]), int(cmd[3]), hooks)
+        elif cmd[0] == "SET_FLUSH" and len(cmd) >= 2:
+            flush_state["per_frame"] = cmd[1] == "1"
         elif cmd[0] == "AFTER":
             ran, errors = hooks.run_after()
             say("AFTERDONE", ran, len(errors), " | ".join(errors))
         elif cmd[0] == "CLEAR_GPU":
-            for fn_name in ("clearBlinkCache",):
-                fn = getattr(nuke, fn_name, None)
-                if fn is not None:
-                    try:
-                        fn()
-                    except Exception:
-                        pass
-            try:
-                from nuke import memory2
-                memory2.clearUsage()
-            except Exception:
-                pass
+            _flush_gpu_memory()
             say_memory()
     say("BYE")
     return 0
+
+
+def _force_disable_gpu_nodes():
+    """Disable `useGPUIfAvailable` on all GPU-capable nodes (CPU OOM fallback)."""
+    try:
+        try:
+            nodes = nuke.allNodes(recurseGroups=True)
+        except TypeError:
+            nodes = nuke.allNodes()
+        disabled = 0
+        for nd in nodes:
+            k = nd.knob("useGPUIfAvailable")
+            if k is not None:
+                try:
+                    if k.value():
+                        k.setValue(False)
+                    disabled += 1
+                except Exception:
+                    pass
+        if disabled > 0:
+            print("TRender+: CPU Fallback -> disabled useGPUIfAvailable on %d node(s)" % disabled)
+            sys.stdout.flush()
+    except Exception:
+        pass
 
 
 def _force_enable_gpu_nodes():

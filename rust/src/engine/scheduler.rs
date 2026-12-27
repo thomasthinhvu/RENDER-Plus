@@ -1,14 +1,16 @@
 //! Render Queue Manager, `.nk` Auto-Refresh, Dynamic Chunking, Multi-Worker Pool & Silent Worker IPC.
 use crate::core::models::{RenderState, Settings};
-use crate::core::paths::{app_root, atomic_write_string, nuke_major_version, queue_file};
+use crate::core::paths::{app_root, atomic_write_string, queue_file};
 use crate::core::process::silent;
 use crate::engine::exr_color_qc::{decode_exr_planar, run_pixel_qc};
 use crate::engine::frame_spec::{expand_frame_path, frame_exists_nonempty, parse_frames};
 use crate::engine::nk_parser::parse_nk_file;
+use crate::hw::telemetry::GpuMetrics;
+use crate::hw::turbo::{compute_smart_hw_plan_adaptive, is_cuda_oom_error};
 use chrono::{DateTime, Local};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
@@ -22,6 +24,36 @@ fn now_secs() -> f64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs_f64())
         .unwrap_or(0.0)
+}
+
+/// Force-kill a worker PID and any child processes immediately (silent, no console flash).
+pub fn kill_process_tree(pid: u32) {
+    #[cfg(windows)]
+    {
+        let pid_s = pid.to_string();
+        let _ = silent("taskkill")
+            .args(["/F", "/T", "/PID", &pid_s])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(not(windows))]
+    {
+        let pid_s = pid.to_string();
+        let _ = silent("pkill")
+            .args(["-9", "-P", &pid_s])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let _ = silent("kill")
+            .args(["-9", &pid_s])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
 }
 
 /// Extract the `TRD ` / `JKR ` payload even if Nuke progress dots (`.9`) precede it on the same line.
@@ -156,6 +188,47 @@ pub struct RenderManager {
     pub stop_flags: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub pause_flags: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub active_pids: Mutex<HashMap<String, Vec<u32>>>,
+    pub running_jobs: Mutex<HashSet<String>>,
+    pub save_lock: Mutex<()>,
+    pub serialize_single: AtomicBool,
+}
+
+/// RAII guard guaranteeing a job's execution slot in `running_jobs` is released even on panic.
+pub struct JobRunGuard {
+    mgr: Arc<RenderManager>,
+    job_id: String,
+}
+
+impl Drop for JobRunGuard {
+    fn drop(&mut self) {
+        self.mgr.release_job_run(&self.job_id);
+    }
+}
+
+impl RenderManager {
+    pub fn try_acquire_job_run(&self, id: &str) -> bool {
+        self.running_jobs
+            .lock()
+            .map(|mut set| set.insert(id.to_string()))
+            .unwrap_or(false)
+    }
+
+    pub fn release_job_run(&self, id: &str) {
+        if let Ok(mut set) = self.running_jobs.lock() {
+            set.remove(id);
+        }
+    }
+
+    pub fn acquire_job_run_guard(self: &Arc<Self>, id: &str) -> Option<JobRunGuard> {
+        if self.try_acquire_job_run(id) {
+            Some(JobRunGuard {
+                mgr: Arc::clone(self),
+                job_id: id.to_string(),
+            })
+        } else {
+            None
+        }
+    }
 }
 
 const MOVIE_EXTS: &[&str] = &["mov", "mp4", "m4v", "mxf", "avi", "mkv", "webm", "gif"];
@@ -180,29 +253,66 @@ impl RenderManager {
         Self::default()
     }
 
+    /// Immediately flag jobs as stopped, unpause them, and force-kill active Nuke worker process trees.
+    pub fn stop_and_kill_jobs(&self, ids: &[String]) {
+        if ids.is_empty() {
+            return;
+        }
+        if let Ok(sf) = self.stop_flags.lock() {
+            for id in ids {
+                if let Some(flag) = sf.get(id) {
+                    flag.store(true, Ordering::SeqCst);
+                }
+            }
+        }
+        if let Ok(pf) = self.pause_flags.lock() {
+            for id in ids {
+                if let Some(flag) = pf.get(id) {
+                    flag.store(false, Ordering::SeqCst);
+                }
+            }
+        }
+        let mut pids = Vec::new();
+        if let Ok(mut pm) = self.active_pids.lock() {
+            for id in ids {
+                if let Some(list) = pm.remove(id) {
+                    pids.extend(list);
+                }
+            }
+        }
+        for pid in pids {
+            if pid > 0 {
+                kill_process_tree(pid);
+            }
+        }
+    }
+
+    /// Yield a running job cleanly back to `Waiting`, kill its workers to free GPU/VRAM, and serialize 1 shot at a time.
+    pub fn yield_job_to_waiting(&self, id: &str, reason: &str) {
+        self.serialize_single.store(true, Ordering::SeqCst);
+        self.stop_and_kill_jobs(&[id.to_string()]);
+        if let Ok(mut list) = self.jobs.lock() {
+            if let Some(j) = list.iter_mut().find(|x| x.id == id) {
+                j.state = RenderState::Waiting;
+                j.workers.clear();
+                j.frames_done = 0;
+                let rem: Vec<i64> = j.frames.keys().copied().collect();
+                for rec in j.frames.values_mut() {
+                    rec.state = "queued".into();
+                }
+                j.chunks = Self::build_chunks_for_job(j, &rem, j.chunk_size);
+                j.ended_at = None;
+                j.logs.push(reason.to_string());
+            }
+        }
+        self.save_queue();
+    }
+
     pub fn init_frames_and_chunks(job: &mut RenderJobState) {
         let frames = parse_frames(&job.range_text);
         let pat = job.outputs.first().map(|(_, p)| p.as_str()).unwrap_or("");
         let is_movie = job.is_movie();
-        job.chunks = if is_movie && !frames.is_empty() {
-            let first = frames[0];
-            let last = *frames.last().unwrap_or(&first);
-            let rtext = if first == last { format!("{first}") } else { format!("{first}-{last}") };
-            vec![ChunkInfo {
-                id: 1,
-                label: "C01".into(),
-                frames: frames.clone(),
-                range_text: rtext,
-                state: "queued".into(),
-                worker: String::new(),
-                done_count: 0,
-                attempts: 0,
-                elapsed_secs: 0.0,
-                note: "movie (single RANGE)".into(),
-            }]
-        } else {
-            Self::build_chunks(&frames, job.chunk_size)
-        };
+        job.chunks = Self::build_chunks_for_job(job, &frames, job.chunk_size);
         let mut frame_to_chunk = HashMap::new();
         for c in &job.chunks {
             for &fr in &c.frames {
@@ -309,6 +419,31 @@ impl RenderManager {
             format!("Refreshed latest .nk script: {bname} (modified {ts_str})")
         });
         true
+    }
+
+    /// Movie-safe chunk builder: movie containers ALWAYS stay in 1 single `C01` RANGE chunk.
+    pub fn build_chunks_for_job(job: &RenderJobState, frames: &[i64], base_chunk: usize) -> Vec<ChunkInfo> {
+        if frames.is_empty() {
+            return Vec::new();
+        }
+        if job.is_movie() {
+            let first = frames[0];
+            let last = *frames.last().unwrap_or(&first);
+            let rtext = if first == last { format!("{first}") } else { format!("{first}-{last}") };
+            return vec![ChunkInfo {
+                id: 1,
+                label: "C01".into(),
+                frames: frames.to_vec(),
+                range_text: rtext,
+                state: "queued".into(),
+                worker: String::new(),
+                done_count: 0,
+                attempts: 0,
+                elapsed_secs: 0.0,
+                note: "movie (single RANGE)".into(),
+            }];
+        }
+        Self::build_chunks(frames, base_chunk)
     }
 
     /// Build dynamic chunks (shrinking toward the tail so all workers finish together).
@@ -445,10 +580,15 @@ impl RenderManager {
         (checked, bad)
     }
 
-    /// Persist clean session queue atomically to `settings/queue.json`.
+    /// Persist clean session queue atomically to `settings/queue.json` without holding `jobs` lock during disk I/O.
     pub fn save_queue(&self) {
-        if let Ok(jobs) = self.jobs.lock() {
-            if let Ok(txt) = serde_json::to_string_pretty(&*jobs) {
+        let txt_opt = self
+            .jobs
+            .lock()
+            .ok()
+            .and_then(|jobs| serde_json::to_string_pretty(&*jobs).ok());
+        if let Some(txt) = txt_opt {
+            if let Ok(_guard) = self.save_lock.lock() {
                 let _ = atomic_write_string(&queue_file(), &txt);
             }
         }
@@ -528,11 +668,43 @@ impl RenderManager {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VramGuardDecision {
+    Hold,
+    ParkOne,
+    RetireOne,
+    ResumeOne,
+}
+
+/// Pure hysteresis evaluator for the 1s closed-loop VRAM Guard.
+pub fn evaluate_vram_guard(
+    vram_pct: f32,
+    soft_pct: f32,
+    hard_pct: f32,
+    hard_streak: u32,
+    low_streak: u32,
+    target_workers: u32,
+    max_workers: u32,
+) -> VramGuardDecision {
+    let resume_pct = (soft_pct - 15.0).max(40.0);
+    if vram_pct >= hard_pct && hard_streak >= 3 && target_workers > 1 {
+        VramGuardDecision::RetireOne
+    } else if vram_pct >= soft_pct && target_workers > 1 {
+        VramGuardDecision::ParkOne
+    } else if vram_pct < resume_pct && low_streak >= 10 && target_workers < max_workers {
+        VramGuardDecision::ResumeOne
+    } else {
+        VramGuardDecision::Hold
+    }
+}
+
 /// Spawn silent Nuke worker processes (`CREATE_NO_WINDOW`) for a job's queued chunks and stream `TRD`/`JKR` IPC.
+#[allow(clippy::too_many_arguments)]
 pub fn run_job_workers(
     job_id: String,
     settings: Settings,
     mgr: Arc<RenderManager>,
+    gpu_shared: Arc<Mutex<GpuMetrics>>,
     stop_flag: Arc<AtomicBool>,
     pause_flag: Arc<AtomicBool>,
     on_update: Arc<dyn Fn() + Send + Sync>,
@@ -574,19 +746,206 @@ pub fn run_job_workers(
     }
 
     let is_movie = job_snap.is_movie();
+    let adaptive_on = settings
+        .extra
+        .get("adaptive_vram_guard")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+    let soft_vram_pct = settings
+        .extra
+        .get("vram_guard_pct")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(85.0)
+        .clamp(60.0, 95.0) as f32;
+    let hard_vram_pct = (soft_vram_pct + 7.0).clamp(soft_vram_pct + 2.0, 96.0);
+
+    let cpu_total = std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(8);
+    let vram_total_gb = gpu_shared
+        .lock()
+        .ok()
+        .map(|g| g.vram_total_mb / 1024.0)
+        .unwrap_or(0.0);
+    let rem_frames: Vec<i64> = job_snap
+        .frames
+        .iter()
+        .filter(|(_, r)| r.state == "queued" || r.state == "failed")
+        .map(|(&f, _)| f)
+        .collect();
+
+    let (eff_workers_target, eff_threads_base, eff_ram_base, base_flush_per_frame, ramp_ms, queued_chunks) =
+        if adaptive_on && !is_movie {
+            let script_path = if !job_snap.snapshot.is_empty() && Path::new(&job_snap.snapshot).is_file() {
+                &job_snap.snapshot
+            } else {
+                &job_snap.script
+            };
+            let nk_text = fs::read_to_string(script_path).unwrap_or_default();
+            let host_ram_gb = (job_snap.ram_gb.max(1) as f64) * (job_snap.workers_target.max(1) as f64) / 0.7;
+            let plan = compute_smart_hw_plan_adaptive(
+                &nk_text,
+                cpu_total,
+                host_ram_gb.max(32.0),
+                vram_total_gb,
+                job_snap.workers_target.max(1),
+                job_snap.threads.max(1),
+                job_snap.chunk_size.max(1) as u32,
+                rem_frames.len(),
+            );
+            let msg = format!("[Auto-Tune] {}", plan.reason);
+            on_log(msg.clone());
+            let chunks = if (plan.chunk_size as usize) != job_snap.chunk_size && !rem_frames.is_empty() {
+                let rebuilt = RenderManager::build_chunks(&rem_frames, plan.chunk_size as usize);
+                if let Ok(mut list) = mgr.jobs.lock() {
+                    if let Some(j) = list.iter_mut().find(|x| x.id == job_id) {
+                        j.chunks = rebuilt.clone();
+                        j.logs.push(msg);
+                    }
+                }
+                rebuilt
+            } else {
+                if let Ok(mut list) = mgr.jobs.lock() {
+                    if let Some(j) = list.iter_mut().find(|x| x.id == job_id) {
+                        j.logs.push(msg);
+                    }
+                }
+                queued_chunks
+            };
+            (
+                plan.workers,
+                plan.threads,
+                plan.cache_gb.max(4),
+                plan.flush_gpu_per_frame,
+                plan.ramp_ms,
+                chunks,
+            )
+        } else {
+            (
+                job_snap.workers_target.max(1),
+                job_snap.threads.max(1),
+                job_snap.ram_gb.max(1),
+                false,
+                350u64,
+                queued_chunks,
+            )
+        };
+
     let chunk_queue = Arc::new(Mutex::new(std::collections::VecDeque::from(queued_chunks)));
     let num_workers = if is_movie {
         1
     } else {
-        (job_snap.workers_target.max(1) as usize).min(chunk_queue.lock().unwrap().len().max(1))
+        (eff_workers_target as usize).min(chunk_queue.lock().unwrap().len().max(1))
     };
     let mut handles = Vec::new();
-    let major = nuke_major_version(&job_snap.nuke_exe).unwrap_or(13);
     let staged_ramp = settings.extra.get("staged_gpu_ramp").and_then(|v| v.as_bool()).unwrap_or(true);
+    let localised_warn_logged = Arc::new(AtomicBool::new(false));
     let after_sent = Arc::new(AtomicBool::new(false));
     let fail_abort = Arc::new(AtomicBool::new(false));
     let consecutive_fails = Arc::new(AtomicU32::new(0));
     let fail_limit = settings.consecutive_fail_limit.max(1);
+
+    let vram_target_workers = Arc::new(AtomicU32::new(num_workers as u32));
+    let retire_above_wid = Arc::new(AtomicU32::new(num_workers as u32));
+    let flush_per_frame = Arc::new(AtomicBool::new(base_flush_per_frame));
+    let cpu_fallback_needed = Arc::new(AtomicBool::new(false));
+    let monitor_done = Arc::new(AtomicBool::new(false));
+
+    // Lightweight 1s closed-loop VRAM Guard monitor thread.
+    let monitor_handle = if adaptive_on && !is_movie && num_workers > 1 {
+        let gpu_m = Arc::clone(&gpu_shared);
+        let stop_m = Arc::clone(&stop_flag);
+        let done_m = Arc::clone(&monitor_done);
+        let tgt_m = Arc::clone(&vram_target_workers);
+        let ret_m = Arc::clone(&retire_above_wid);
+        let flush_m = Arc::clone(&flush_per_frame);
+        let mgr_m = Arc::clone(&mgr);
+        let jid_m = job_id.clone();
+        let log_m = Arc::clone(&on_log);
+        let max_w = num_workers as u32;
+        Some(std::thread::spawn(move || {
+            let mut hard_streak = 0u32;
+            let mut low_streak = 0u32;
+            while !done_m.load(Ordering::Relaxed) && !stop_m.load(Ordering::Relaxed) {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                let vram_pct = gpu_m.lock().map(|g| g.vram_pct).unwrap_or(0.0);
+                if vram_pct <= 0.1 {
+                    continue;
+                }
+                if !base_flush_per_frame {
+                    if vram_pct >= (soft_vram_pct - 5.0) {
+                        flush_m.store(true, Ordering::Relaxed);
+                    } else if vram_pct < (soft_vram_pct - 15.0) {
+                        flush_m.store(false, Ordering::Relaxed);
+                    }
+                }
+                if vram_pct >= hard_vram_pct {
+                    hard_streak = hard_streak.saturating_add(1);
+                    low_streak = 0;
+                } else if vram_pct < (soft_vram_pct - 15.0).max(40.0) {
+                    low_streak = low_streak.saturating_add(1);
+                    hard_streak = 0;
+                } else {
+                    hard_streak = 0;
+                    low_streak = 0;
+                }
+                let cur_tgt = tgt_m.load(Ordering::Relaxed);
+                match evaluate_vram_guard(vram_pct, soft_vram_pct, hard_vram_pct, hard_streak, low_streak, cur_tgt, max_w) {
+                    VramGuardDecision::RetireOne => {
+                        let next = cur_tgt.saturating_sub(1).max(1);
+                        tgt_m.store(next, Ordering::Relaxed);
+                        ret_m.store(next, Ordering::Relaxed);
+                        hard_streak = 0;
+                        let msg = format!(
+                            "[VRAM Guard] VRAM {:.0}% (3s) -> retiring W{:02} to stop PCIe thrashing (target {} worker(s))",
+                            vram_pct, cur_tgt, next
+                        );
+                        log_m(msg.clone());
+                        if let Ok(mut list) = mgr_m.jobs.lock() {
+                            if let Some(j) = list.iter_mut().find(|x| x.id == jid_m) {
+                                j.logs.push(msg);
+                            }
+                        }
+                    }
+                    VramGuardDecision::ParkOne => {
+                        let next = cur_tgt.saturating_sub(1).max(1);
+                        if next < cur_tgt {
+                            tgt_m.store(next, Ordering::Relaxed);
+                            let msg = format!(
+                                "[VRAM Guard] VRAM {:.0}% >= {:.0}% -> parking W{:02} between chunks",
+                                vram_pct, soft_vram_pct, cur_tgt
+                            );
+                            log_m(msg.clone());
+                            if let Ok(mut list) = mgr_m.jobs.lock() {
+                                if let Some(j) = list.iter_mut().find(|x| x.id == jid_m) {
+                                    j.logs.push(msg);
+                                }
+                            }
+                        }
+                    }
+                    VramGuardDecision::ResumeOne => {
+                        let cur_ret = ret_m.load(Ordering::Relaxed);
+                        if cur_tgt < cur_ret {
+                            let next = (cur_tgt + 1).min(cur_ret);
+                            tgt_m.store(next, Ordering::Relaxed);
+                            low_streak = 0;
+                            let msg = format!(
+                                "[VRAM Guard] VRAM {:.0}% healthy -> resuming W{:02}",
+                                vram_pct, next
+                            );
+                            log_m(msg.clone());
+                            if let Ok(mut list) = mgr_m.jobs.lock() {
+                                if let Some(j) = list.iter_mut().find(|x| x.id == jid_m) {
+                                    j.logs.push(msg);
+                                }
+                            }
+                        }
+                    }
+                    VramGuardDecision::Hold => {}
+                }
+            }
+        }))
+    } else {
+        None
+    };
 
     for wi in 1..=num_workers {
         let wid = format!("W{wi:02}");
@@ -603,10 +962,15 @@ pub fn run_job_workers(
         let after_c = Arc::clone(&after_sent);
         let fabort_c = Arc::clone(&fail_abort);
         let cfails_c = Arc::clone(&consecutive_fails);
+        let tgt_c = Arc::clone(&vram_target_workers);
+        let ret_c = Arc::clone(&retire_above_wid);
+        let flush_c = Arc::clone(&flush_per_frame);
+        let fb_c = Arc::clone(&cpu_fallback_needed);
+        let loc_warn_c = Arc::clone(&localised_warn_logged);
 
         handles.push(std::thread::spawn(move || {
-            if staged_ramp && wi > 1 {
-                std::thread::sleep(std::time::Duration::from_millis(((wi - 1) as u64) * 350));
+            if staged_ramp && wi > 1 && ramp_ms > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(((wi - 1) as u64) * ramp_ms));
             }
             if stop_c.load(Ordering::Relaxed) {
                 return;
@@ -644,16 +1008,15 @@ pub fn run_job_workers(
                 cmd.env("TRENDER_FORCE_NODE_GPU", "1");
                 cmd.env("TRENDER_GPU_INDEX", gpu_idx.to_string());
             }
-            let cpu_total = std::thread::available_parallelism().map(|n| n.get() as u32).unwrap_or(8);
             let eff_threads = if is_movie {
-                (jsnap.threads.max(1) * jsnap.workers_target.max(1)).min(cpu_total).max(jsnap.threads.max(1))
+                (eff_threads_base * jsnap.workers_target.max(1)).min(cpu_total).max(eff_threads_base)
             } else {
-                jsnap.threads.max(1)
+                eff_threads_base
             };
             let eff_ram = if is_movie {
-                (jsnap.ram_gb.max(1) * jsnap.workers_target.max(1)).min(128)
+                (eff_ram_base * jsnap.workers_target.max(1)).min(128)
             } else {
-                jsnap.ram_gb.max(1)
+                eff_ram_base
             };
             if set_c.extra.get("limit_plugin_threads").and_then(|v| v.as_bool()).unwrap_or(true) {
                 let t_str = eff_threads.to_string();
@@ -664,9 +1027,6 @@ pub fn run_job_workers(
             }
             if jsnap.proxy_mode {
                 cmd.arg("-p");
-            }
-            if jsnap.use_local_file_cache && major >= 14 {
-                cmd.arg("--use-local-file-cache");
             }
             let os_cache_root = match std::env::consts::OS {
                 "macos" => &set_c.local_cache_mac,
@@ -680,6 +1040,7 @@ pub fn run_job_workers(
                 "local_cache_root": os_cache_root,
                 "network_mount_prefixes": set_c.network_mount_prefixes,
                 "path_mappings": set_c.extra.get("path_mappings").and_then(|v| v.as_str()).unwrap_or(""),
+                "flush_gpu_per_frame": base_flush_per_frame,
             })
             .to_string();
             cmd.env("TRENDER_OPTS", opts_json);
@@ -696,6 +1057,12 @@ pub fn run_job_workers(
                 return;
             };
             let pid = child.id();
+            if stop_c.load(Ordering::SeqCst) {
+                kill_process_tree(pid);
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
+            }
             if let Ok(mut pm) = mgr_c.active_pids.lock() {
                 pm.entry(jid.clone()).or_default().push(pid);
             }
@@ -736,12 +1103,22 @@ pub fn run_job_workers(
                 let jid_err = jid.clone();
                 let mgr_err = Arc::clone(&mgr_c);
                 let log_err = Arc::clone(&log_c);
+                let loc_warn_err = Arc::clone(&loc_warn_c);
                 std::thread::spawn(move || {
                     for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                        if line.trim().is_empty() {
+                        let Some(clean) = clean_worker_log_line(&line) else {
                             continue;
-                        }
-                        let msg = format!("[{wid_err}] {line}");
+                        };
+                        let msg = if clean.contains("Localised file does not exist") {
+                            if loc_warn_err.swap(true, Ordering::Relaxed) {
+                                continue;
+                            }
+                            format!(
+                                "[{wid_err}] Warning: Some localised cache files missing, reverting to original (repeating warnings collapsed)"
+                            )
+                        } else {
+                            format!("[{wid_err}] {clean}")
+                        };
                         log_err(msg.clone());
                         if let Ok(mut list) = mgr_err.jobs.lock() {
                             if let Some(j) = list.iter_mut().find(|x| x.id == jid_err) {
@@ -756,6 +1133,7 @@ pub fn run_job_workers(
             }
             if let Some(stdout) = child.stdout.take() {
                 let reader = BufReader::new(stdout);
+                let mut last_flush_sent = base_flush_per_frame;
                 for line in reader.lines().map_while(Result::ok) {
                     if stop_c.load(Ordering::Relaxed) || fabort_c.load(Ordering::Relaxed) {
                         if let Some(ref mut sin) = stdin {
@@ -893,6 +1271,9 @@ pub fn run_job_workers(
                             }
                         }
                         if set_c.skip_on_fail && c_cnt >= fail_limit && !fabort_c.swap(true, Ordering::SeqCst) {
+                            if is_cuda_oom_error(reason) && jsnap.use_gpu && adaptive_on {
+                                fb_c.store(true, Ordering::SeqCst);
+                            }
                             let abort_msg = format!(
                                 "Circuit breaker: {c_cnt} consecutive frame failures ({reason}) — skipping shot"
                             );
@@ -920,9 +1301,64 @@ pub fn run_job_workers(
                                 }
                             }
                         }
-                        if set_c.extra.get("soft_gpu_clear").and_then(|v| v.as_bool()).unwrap_or(true) {
+                        if stop_c.load(Ordering::SeqCst) || fabort_c.load(Ordering::SeqCst) {
+                            if let Some(ref mut sin) = stdin {
+                                let _ = writeln!(sin, "QUIT");
+                            }
+                            kill_process_tree(pid);
+                            let _ = child.kill();
+                            break;
+                        }
+                        let cur_flush = flush_c.load(Ordering::Relaxed);
+                        if cur_flush != last_flush_sent {
+                            last_flush_sent = cur_flush;
+                            if let Some(ref mut sin) = stdin {
+                                let _ = writeln!(sin, "SET_FLUSH {}", if cur_flush { 1 } else { 0 });
+                            }
+                        }
+                        if cur_flush || set_c.extra.get("soft_gpu_clear").and_then(|v| v.as_bool()).unwrap_or(true) {
                             if let Some(ref mut sin) = stdin {
                                 let _ = writeln!(sin, "CLEAR_GPU");
+                            }
+                        }
+                        if (wi as u32) > ret_c.load(Ordering::Relaxed) {
+                            if let Some(ref mut sin) = stdin {
+                                let _ = writeln!(sin, "QUIT");
+                            }
+                            break;
+                        }
+                        let mut marked_wait = false;
+                        while (wi as u32) > tgt_c.load(Ordering::Relaxed) && !stop_c.load(Ordering::Relaxed) {
+                            if (wi as u32) > ret_c.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            if q_c.lock().map(|q| q.is_empty()).unwrap_or(true) {
+                                break;
+                            }
+                            if !marked_wait {
+                                marked_wait = true;
+                                if let Ok(mut list) = mgr_c.jobs.lock() {
+                                    if let Some(j) = list.iter_mut().find(|x| x.id == jid) {
+                                        if let Some(w) = j.workers.iter_mut().find(|x| x.wid == wid) {
+                                            w.state = "vram_wait".into();
+                                        }
+                                    }
+                                }
+                                upd_c();
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(400));
+                        }
+                        if (wi as u32) > ret_c.load(Ordering::Relaxed) {
+                            if let Some(ref mut sin) = stdin {
+                                let _ = writeln!(sin, "QUIT");
+                            }
+                            break;
+                        }
+                        if let Ok(mut list) = mgr_c.jobs.lock() {
+                            if let Some(j) = list.iter_mut().find(|x| x.id == jid) {
+                                if let Some(w) = j.workers.iter_mut().find(|x| x.wid == wid) {
+                                    w.state = "busy".into();
+                                }
                             }
                         }
                         let next_chunk = q_c.lock().ok().and_then(|mut q| q.pop_front());
@@ -990,25 +1426,207 @@ pub fn run_job_workers(
     for h in handles {
         let _ = h.join();
     }
+    monitor_done.store(true, Ordering::Relaxed);
+    if let Some(mh) = monitor_handle {
+        let _ = mh.join();
+    }
     if let Ok(mut pm) = mgr.active_pids.lock() {
         pm.remove(&job_id);
+    }
+    if cpu_fallback_needed.load(Ordering::Relaxed) && !stop_flag.load(Ordering::Relaxed) {
+        let msg = "[VRAM Guard] CUDA OOM detected -> retrying remaining frames ONCE on CPU-only fallback worker";
+        on_log(msg.into());
+        let fallback_chunks: Vec<ChunkInfo> = {
+            let mut rebuilt = Vec::new();
+            if let Ok(mut list) = mgr.jobs.lock() {
+                if let Some(j) = list.iter_mut().find(|x| x.id == job_id) {
+                    j.logs.push(msg.into());
+                    j.use_gpu = false;
+                    let rem: Vec<i64> = j
+                        .frames
+                        .iter()
+                        .filter(|(_, r)| r.state == "queued" || r.state == "failed")
+                        .map(|(&f, _)| f)
+                        .collect();
+                    if !rem.is_empty() {
+                        for f in &rem {
+                            if let Some(fr) = j.frames.get_mut(f) {
+                                fr.state = "queued".into();
+                            }
+                        }
+                        rebuilt = RenderManager::build_chunks_for_job(j, &rem, j.chunk_size);
+                        j.chunks = rebuilt.clone();
+                    }
+                }
+            }
+            rebuilt
+        };
+        on_update();
+        if !fallback_chunks.is_empty() {
+            let fb_q = Arc::new(Mutex::new(std::collections::VecDeque::from(fallback_chunks)));
+            let fb_wid = "W_CPU".to_string();
+            let fb_script = if !job_snap.snapshot.is_empty() && Path::new(&job_snap.snapshot).is_file() {
+                job_snap.snapshot.clone()
+            } else {
+                job_snap.script.clone()
+            };
+            let write_names: Vec<&str> = job_snap.outputs.iter().map(|(n, _)| n.as_str()).collect();
+            let mut cmd = silent(&job_snap.nuke_exe);
+            if let Some(nuke_dir) = Path::new(&job_snap.nuke_exe).parent() {
+                if nuke_dir.is_dir() {
+                    cmd.current_dir(nuke_dir);
+                }
+            }
+            cmd.arg("-i");
+            if job_snap.use_nukex {
+                cmd.arg("--nukex");
+            }
+            cmd.env("TRENDER_DISABLE_NODE_GPU", "1");
+            if job_snap.proxy_mode {
+                cmd.arg("-p");
+            }
+            let eff_threads = cpu_total.max(4);
+            let opts_json = serde_json::json!({
+                "proxy_mode": job_snap.proxy_mode,
+                "use_local_file_cache": job_snap.use_local_file_cache,
+                "auto_update_localization": job_snap.auto_update_localization,
+                "local_cache_root": match std::env::consts::OS {
+                    "macos" => &settings.local_cache_mac,
+                    "linux" => &settings.local_cache_linux,
+                    _ => &settings.local_cache_win,
+                },
+                "network_mount_prefixes": settings.network_mount_prefixes,
+                "path_mappings": settings.extra.get("path_mappings").and_then(|v| v.as_str()).unwrap_or(""),
+                "flush_gpu_per_frame": false,
+            })
+            .to_string();
+            cmd.env("TRENDER_OPTS", opts_json);
+            cmd.args(["-m", &eff_threads.to_string(), "-c", &format!("{}G", eff_ram_base.max(8)), "-t"])
+                .arg(&worker_py)
+                .arg(&fb_script)
+                .arg(&job_snap.script)
+                .arg(write_names.join("|"))
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null());
+            if let Ok(mut child) = cmd.spawn() {
+                let fb_pid = child.id();
+                if let Ok(mut pm) = mgr.active_pids.lock() {
+                    pm.entry(job_id.clone()).or_default().push(fb_pid);
+                }
+                fail_abort.store(false, Ordering::SeqCst);
+                let mut sin = child.stdin.take();
+                if let Some(sout) = child.stdout.take() {
+                    for line in BufReader::new(sout).lines().map_while(Result::ok) {
+                        if stop_flag.load(Ordering::SeqCst) {
+                            if let Some(ref mut s) = sin {
+                                let _ = writeln!(s, "QUIT");
+                            }
+                            kill_process_tree(fb_pid);
+                            let _ = child.kill();
+                            break;
+                        }
+                        let Some(cmd_line) = extract_protocol_cmd(&line) else { continue };
+                        if cmd_line.starts_with("READY") || cmd_line.starts_with("CHUNK ") {
+                            if let Some(ch_done) = cmd_line.strip_prefix("CHUNK ") {
+                                let lbl = ch_done.trim();
+                                if let Ok(mut list) = mgr.jobs.lock() {
+                                    if let Some(j) = list.iter_mut().find(|x| x.id == job_id) {
+                                        if let Some(c) = j.chunks.iter_mut().find(|x| x.label == lbl) {
+                                            c.state = "done".into();
+                                        }
+                                    }
+                                }
+                            }
+                            if let Some(ch) = fb_q.lock().ok().and_then(|mut q| q.pop_front()) {
+                                if let Some(ref mut s) = sin {
+                                    if is_movie && !ch.frames.is_empty() {
+                                        let _ = writeln!(s, "RANGE {} {} {}", ch.label, ch.frames[0], *ch.frames.last().unwrap_or(&ch.frames[0]));
+                                    } else {
+                                        let spec = ch.frames.iter().map(|f| f.to_string()).collect::<Vec<_>>().join(",");
+                                        let _ = writeln!(s, "RENDER {} {spec}", ch.label);
+                                    }
+                                }
+                            } else if let Some(ref mut s) = sin {
+                                let _ = writeln!(s, "QUIT");
+                            }
+                        } else if let Some(rest) = cmd_line.strip_prefix("FRAME ") {
+                            if let Some(fnum) = rest.split_whitespace().next().and_then(|s| s.parse::<i64>().ok()) {
+                                if let Ok(mut list) = mgr.jobs.lock() {
+                                    if let Some(j) = list.iter_mut().find(|x| x.id == job_id) {
+                                        if let Some(fr) = j.frames.get_mut(&fnum) {
+                                            fr.state = "done".into();
+                                            fr.worker = fb_wid.clone();
+                                        }
+                                        j.frames_done = j.frames.values().filter(|r| r.state == "done" || r.state == "skipped").count();
+                                    }
+                                }
+                                on_update();
+                            }
+                        } else if let Some(rest) = cmd_line.strip_prefix("FAIL ") {
+                            let reason = rest.splitn(3, ' ').nth(2).unwrap_or("CPU fallback failed");
+                            fail_abort.store(true, Ordering::SeqCst);
+                            if let Ok(mut list) = mgr.jobs.lock() {
+                                if let Some(j) = list.iter_mut().find(|x| x.id == job_id) {
+                                    j.error = format!("CPU fallback failed: {reason}");
+                                    j.logs.push(j.error.clone());
+                                }
+                            }
+                            if let Some(ref mut s) = sin {
+                                let _ = writeln!(s, "QUIT");
+                            }
+                            break;
+                        }
+                    }
+                }
+                let _ = child.wait();
+                if let Ok(mut pm) = mgr.active_pids.lock() {
+                    pm.remove(&job_id);
+                }
+            }
+        }
     }
     let stopped = stop_flag.load(Ordering::Relaxed);
     let aborted_fail = fail_abort.load(Ordering::Relaxed);
     if let Ok(mut list) = mgr.jobs.lock() {
         if let Some(j) = list.iter_mut().find(|x| x.id == job_id) {
+            if j.state == RenderState::Waiting {
+                // Deliberately yielded by GPU Concurrency Guard; keep `Waiting` so auto_next resumes it.
+                return;
+            }
             let has_failed_frames = j.frames.values().any(|f| f.state == "failed");
-            j.state = if aborted_fail || (has_failed_frames && j.frames_done == 0 && !stopped) {
-                RenderState::Failed
-            } else if stopped {
-                RenderState::Stopped
+            let movie_output_ok = if j.is_movie() {
+                j.outputs
+                    .first()
+                    .map(|(_, p)| {
+                        let exp = expand_frame_path(p, j.first, "main");
+                        fs::metadata(Path::new(&exp)).map(|m| m.len() > 0).unwrap_or(false)
+                    })
+                    .unwrap_or(false)
             } else {
-                RenderState::Done
+                true
             };
+            j.state = resolve_final_job_state(
+                stopped,
+                aborted_fail,
+                has_failed_frames,
+                j.frames_done,
+                j.frames_total,
+                movie_output_ok,
+            );
+            if j.state == RenderState::Failed && j.error.is_empty() {
+                j.error = if !movie_output_ok {
+                    "Movie output file missing or empty".into()
+                } else {
+                    format!("Render incomplete: {}/{} frames completed", j.frames_done, j.frames_total)
+                };
+                let e_msg = j.error.clone();
+                j.logs.push(format!("ERROR: {e_msg}"));
+            }
             j.ended_at = Some(now_secs());
             for c in &mut j.chunks {
                 if c.state == "rendering" {
-                    c.state = if aborted_fail {
+                    c.state = if j.state == RenderState::Failed {
                         "failed".into()
                     } else if stopped {
                         "stopped".into()
@@ -1021,6 +1639,54 @@ pub fn run_job_workers(
     }
     mgr.save_queue();
     on_update();
+}
+
+/// Strict end-of-job state evaluation so incomplete/failed movie or sequence renders never show `Done`.
+pub fn resolve_final_job_state(
+    stopped: bool,
+    aborted_fail: bool,
+    has_failed_frames: bool,
+    frames_done: usize,
+    frames_total: usize,
+    movie_output_ok: bool,
+) -> RenderState {
+    if stopped {
+        RenderState::Stopped
+    } else if aborted_fail || has_failed_frames || frames_done < frames_total || !movie_output_ok {
+        RenderState::Failed
+    } else {
+        RenderState::Done
+    }
+}
+
+/// Heavy `.mov` concurrency guard: if >=2 active jobs (at least one movie) stay <10% progress
+/// while GPU is pinned >=98% for >=30s, return the lowest-progress job ID to yield to `Waiting`.
+pub fn should_yield_heavy_concurrent_movie(
+    gpu_pct: f32,
+    streak_secs: u32,
+    active_jobs: &[(String, bool, usize, usize)],
+) -> Option<String> {
+    if active_jobs.len() < 2 || gpu_pct < 98.0 || streak_secs < 30 {
+        return None;
+    }
+    if !active_jobs.iter().any(|(_, is_mov, _, _)| *is_mov) {
+        return None;
+    }
+    let slow_jobs: Vec<&(String, bool, usize, usize)> = active_jobs
+        .iter()
+        .filter(|(_, _, done, total)| (*done as f64) / ((*total).max(1) as f64) < 0.10)
+        .collect();
+    if slow_jobs.len() < 2 {
+        return None;
+    }
+    slow_jobs
+        .into_iter()
+        .min_by(|a, b| {
+            let pa = (a.2 as f64) / (a.3.max(1) as f64);
+            let pb = (b.2 as f64) / (b.3.max(1) as f64);
+            pa.partial_cmp(&pb).unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .map(|x| x.0.clone())
 }
 
 #[cfg(test)]
@@ -1089,6 +1755,20 @@ mod tests {
     }
 
     #[test]
+    fn try_acquire_job_run_prevents_double_submit() {
+        let mgr = Arc::new(RenderManager::new());
+        {
+            let g1 = mgr.acquire_job_run_guard("job-abc");
+            assert!(g1.is_some());
+            assert!(!mgr.try_acquire_job_run("job-abc"));
+            assert!(mgr.acquire_job_run_guard("job-other").is_some());
+        }
+        // Dropping guard releases slot cleanly
+        assert!(mgr.try_acquire_job_run("job-abc"));
+        mgr.release_job_run("job-abc");
+    }
+
+    #[test]
     fn auto_next_respects_dependencies() {
         let list = vec![
             mk_job("j1", RenderState::Rendering, None),
@@ -1096,6 +1776,15 @@ mod tests {
             mk_job("j3", RenderState::Ready, None),
         ];
         assert_eq!(RenderManager::next_ready_job_id(&list).as_deref(), Some("j3"));
+    }
+
+    #[test]
+    fn vram_guard_hysteresis_decisions() {
+        assert_eq!(evaluate_vram_guard(86.0, 85.0, 92.0, 0, 0, 4, 4), VramGuardDecision::ParkOne);
+        assert_eq!(evaluate_vram_guard(93.0, 85.0, 92.0, 3, 0, 4, 4), VramGuardDecision::RetireOne);
+        assert_eq!(evaluate_vram_guard(93.0, 85.0, 92.0, 3, 0, 1, 4), VramGuardDecision::Hold);
+        assert_eq!(evaluate_vram_guard(65.0, 85.0, 92.0, 0, 10, 2, 4), VramGuardDecision::ResumeOne);
+        assert_eq!(evaluate_vram_guard(78.0, 85.0, 92.0, 0, 20, 2, 4), VramGuardDecision::Hold);
     }
 
     #[test]
@@ -1109,6 +1798,38 @@ mod tests {
         assert_eq!(job.chunks.len(), 1);
         assert_eq!(job.chunks[0].frames.len(), 25);
         assert_eq!(job.chunks[0].range_text, "1-25");
+
+        let all_frames: Vec<i64> = (1..=120).collect();
+        let rebuilt = RenderManager::build_chunks_for_job(&job, &all_frames, 10);
+        assert_eq!(rebuilt.len(), 1);
+        assert_eq!(rebuilt[0].label, "C01");
+        assert_eq!(rebuilt[0].range_text, "1-120");
+    }
+
+    #[test]
+    fn heavy_movie_gpu_guard_yields_lower_progress_after_30s() {
+        let jobs = vec![
+            ("j1".to_string(), true, 8, 100),
+            ("j2".to_string(), true, 3, 100),
+        ];
+        assert_eq!(should_yield_heavy_concurrent_movie(99.0, 29, &jobs), None);
+        assert_eq!(should_yield_heavy_concurrent_movie(95.0, 35, &jobs), None);
+        assert_eq!(should_yield_heavy_concurrent_movie(99.0, 30, &jobs), Some("j2".into()));
+
+        let fast = vec![
+            ("j1".to_string(), true, 15, 100),
+            ("j2".to_string(), true, 3, 100),
+        ];
+        assert_eq!(should_yield_heavy_concurrent_movie(99.0, 35, &fast), None);
+    }
+
+    #[test]
+    fn incomplete_render_marks_failed_not_done() {
+        assert_eq!(resolve_final_job_state(false, false, false, 5, 100, true), RenderState::Failed);
+        assert_eq!(resolve_final_job_state(false, false, true, 100, 100, true), RenderState::Failed);
+        assert_eq!(resolve_final_job_state(false, false, false, 100, 100, false), RenderState::Failed);
+        assert_eq!(resolve_final_job_state(true, false, false, 5, 100, false), RenderState::Stopped);
+        assert_eq!(resolve_final_job_state(false, false, false, 100, 100, true), RenderState::Done);
     }
 
     #[test]
