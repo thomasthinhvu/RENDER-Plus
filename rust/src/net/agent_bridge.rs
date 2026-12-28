@@ -535,6 +535,7 @@ fn create_job_from_script_sync(
         format_info: parsed.format,
         fps: parsed.fps,
         error: String::new(),
+        bottleneck_tag: String::new(),
     };
     RenderManager::init_frames_and_chunks(&mut job);
     let mut jobs = ctx.manager.jobs.lock().map_err(|e| e.to_string())?;
@@ -1017,10 +1018,36 @@ async fn handle_request(
                         }),
                     );
                 }
-                let actions = vec![format!(
+                let clean_outputs = payload
+                    .get("clean_outputs")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(all_frames_again);
+                let (files_to_clean, bytes_to_clean) = if clean_outputs {
+                    let mode = ctx
+                        .settings
+                        .lock()
+                        .map(|s| s.clean_output_mode.clone())
+                        .unwrap_or_else(|_| "pattern".into());
+                    let (t, _) = crate::engine::scheduler::collect_clean_targets(&job.outputs, &mode);
+                    let bytes: u64 = t
+                        .iter()
+                        .map(|p| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0))
+                        .sum();
+                    (t.len(), bytes)
+                } else {
+                    (0, 0)
+                };
+                let mut actions = vec![format!(
                     "Submit async render for job '{}' ({}, {})",
                     job.name, job.range_text, job.nuke_exe
                 )];
+                if clean_outputs && files_to_clean > 0 {
+                    actions.push(format!(
+                        "Clean {} old output file(s) ({:.2} MB) before re-render",
+                        files_to_clean,
+                        bytes_to_clean as f64 / (1024.0 * 1024.0)
+                    ));
+                }
                 if dry_run {
                     return (
                         200,
@@ -1031,7 +1058,13 @@ async fn handle_request(
                             "risk_tier": 2,
                             "state_hash": current_hash,
                             "backup_path": Value::Null,
-                            "details": { "job_id": jid, "name": job.name, "already_running": is_already_running },
+                            "details": {
+                                "job_id": jid,
+                                "name": job.name,
+                                "already_running": is_already_running,
+                                "files_to_clean": files_to_clean,
+                                "bytes_to_clean": bytes_to_clean
+                            },
                         }),
                     );
                 }

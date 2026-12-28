@@ -412,6 +412,11 @@
                   <div class="dim">Kronos, ZDefocus, Denoise ... on the graphics card. Each process takes its own VRAM.</div>
                   <div class="set-row"><span>Auto Adaptive VRAM Guard &amp; Fast-Path</span><input id="setAdaptiveVram" class="toggle" type="checkbox" checked /></div>
                   <div class="set-row"><span>VRAM Guard %</span><input id="setVramGuardPct" type="number" min="60" max="95" class="inp-num" value="85" /></div>
+                  <div class="set-row"><span>Clean old outputs on Render again</span><input id="setCleanOnRerender" class="toggle" type="checkbox" checked /></div>
+                  <div class="set-row"><span>Clean mode</span><select id="setCleanMode" class="inp-sel"><option value="pattern">Pattern only (Safe)</option><option value="folder_if_dedicated">Dedicated shot folder</option></select></div>
+                  <div class="set-row"><span>Burst Write (SSD staging → NAS)</span><input id="setNasStaging" class="toggle" type="checkbox" checked /></div>
+                  <div class="set-row"><span>Pre-Flight Disk Space Guard</span><input id="setDiskSpaceGuard" class="toggle" type="checkbox" checked /></div>
+                  <div class="set-row"><span>Auto-Heal corrupt EXR frames</span><input id="setAutoHealFrames" class="toggle" type="checkbox" checked /></div>
                   <div class="set-row"><span>Reload Nuke</span><select id="setFreshChunk" class="inp-sel"><option value="short">When memory is full</option><option value="always">After every chunk</option></select></div>
                   <div class="set-row"><span>Reload after</span><select id="setReloadAfter" class="inp-sel"><option value="frame">Frame</option><option value="chunk">Chunk</option></select></div>
                   <div class="set-row"><span>Reload Nuke at</span><div class="bar-row"><span class="dim">RAM</span><input id="setReloadRam" type="number" min="50" max="98" class="inp-num" value="95" /><span class="dim">VRAM</span><input id="setReloadVram" type="number" min="50" max="98" class="inp-num" value="95" /></div></div>

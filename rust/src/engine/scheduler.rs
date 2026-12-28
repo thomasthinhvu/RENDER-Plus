@@ -180,6 +180,8 @@ pub struct RenderJobState {
     pub format_info: String,
     pub fps: f64,
     pub error: String,
+    #[serde(default)]
+    pub bottleneck_tag: String,
 }
 
 #[derive(Default)]
@@ -1641,6 +1643,377 @@ pub fn run_job_workers(
     on_update();
 }
 
+/// Summary returned by [`clean_job_outputs`].
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct CleanOutputReport {
+    pub files_removed: usize,
+    pub bytes_freed: u64,
+    pub elapsed_ms: u64,
+    pub mode_used: String,
+}
+
+/// Summary returned by [`check_disk_space_for_job`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiskSpaceCheck {
+    pub ok: bool,
+    pub free_bytes: u64,
+    pub required_bytes: u64,
+    pub mount: String,
+    pub warning: String,
+}
+
+/// True when `path` appears to live on a network/SMB share (UNC or configured mount prefix).
+pub fn is_network_output_path(path: &str, network_prefixes: &str) -> bool {
+    let norm = path.replace('\\', "/");
+    if norm.starts_with("//") {
+        return true;
+    }
+    let low = norm.to_ascii_lowercase();
+    for raw in network_prefixes.split([',', ';', '\n']) {
+        let p = raw.trim().replace('\\', "/").to_ascii_lowercase();
+        if !p.is_empty() && low.starts_with(&p) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Split a Nuke sequence pattern like `dir/shot_v01.####.exr` or `dir/shot_v01.%04d.exr`
+/// into `(parent_dir, prefix, suffix)`.
+fn split_sequence_pattern(path: &str) -> Option<(std::path::PathBuf, String, String)> {
+    let p = Path::new(path);
+    let fname = p.file_name()?.to_str()?;
+    let parent = p.parent().map(|d| d.to_path_buf()).unwrap_or_else(|| std::path::PathBuf::from("."));
+
+    // 1. Check `####` tokens
+    if let Some(pos) = fname.find('#') {
+        let end = fname[pos..].find(|c: char| c != '#').map(|o| pos + o).unwrap_or(fname.len());
+        return Some((parent, fname[..pos].to_string(), fname[end..].to_string()));
+    }
+    // 2. Check `%0Nd` / `%d` tokens
+    if let Some(pos) = fname.find('%') {
+        let rest = &fname[pos + 1..];
+        let digits_len = rest.bytes().take_while(|b| b.is_ascii_digit()).count();
+        if rest.as_bytes().get(digits_len) == Some(&b'd') {
+            let end = pos + 1 + digits_len + 1;
+            return Some((parent, fname[..pos].to_string(), fname[end..].to_string()));
+        }
+    }
+    None
+}
+
+fn is_frame_token(s: &str) -> bool {
+    if s.is_empty() {
+        return false;
+    }
+    let digits = s.strip_prefix('-').unwrap_or(s);
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Collect output files to delete for a full re-render.
+/// - `"pattern"` (default, safe): only files matching the Write node's prefix/suffix (including stale out-of-range frames & `.tmp`).
+/// - `"folder_if_dedicated"`: wipes all files in the directory only when dir basename matches output stem and has no subdirs or `.nk` files.
+pub fn collect_clean_targets(outputs: &[(String, String)], mode: &str) -> (Vec<std::path::PathBuf>, String) {
+    let mut targets: Vec<std::path::PathBuf> = Vec::new();
+    let mut seen: HashSet<std::path::PathBuf> = HashSet::new();
+    let mut used_mode = "pattern".to_string();
+
+    for (_, raw_pat) in outputs {
+        let pat = raw_pat.trim();
+        if pat.is_empty() {
+            continue;
+        }
+        if is_movie_output_path(pat) {
+            for cand in [std::path::PathBuf::from(pat), std::path::PathBuf::from(format!("{pat}.tmp"))] {
+                if cand.is_file() && seen.insert(cand.clone()) {
+                    targets.push(cand);
+                }
+            }
+            continue;
+        }
+        if let Some((parent, prefix, suffix)) = split_sequence_pattern(pat) {
+            if !parent.is_dir() {
+                continue;
+            }
+            if mode == "folder_if_dedicated" {
+                let dir_name = parent.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                let stem = prefix.trim_end_matches(['.', '_', '-']);
+                if !stem.is_empty() && dir_name.eq_ignore_ascii_case(stem) {
+                    if let Ok(entries) = fs::read_dir(&parent) {
+                        let mut safe = true;
+                        let mut all_files = Vec::new();
+                        for ent in entries.flatten() {
+                            let ep = ent.path();
+                            if ep.is_dir() {
+                                safe = false;
+                                break;
+                            }
+                            if ep.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("nk")).unwrap_or(false) {
+                                safe = false;
+                                break;
+                            }
+                            if ep.is_file() {
+                                all_files.push(ep);
+                            }
+                        }
+                        if safe {
+                            used_mode = "folder_if_dedicated".to_string();
+                            for f in all_files {
+                                if seen.insert(f.clone()) {
+                                    targets.push(f);
+                                }
+                            }
+                            continue;
+                        }
+                    }
+                }
+            }
+            let tmp_suffix = format!("{suffix}.tmp");
+            if let Ok(entries) = fs::read_dir(&parent) {
+                for ent in entries.flatten() {
+                    let ep = ent.path();
+                    if !ep.is_file() {
+                        continue;
+                    }
+                    let Some(name) = ep.file_name().and_then(|n| n.to_str()) else {
+                        continue;
+                    };
+                    if let Some(after_prefix) = name.strip_prefix(&prefix) {
+                        let frame_part = after_prefix
+                            .strip_suffix(&tmp_suffix)
+                            .or_else(|| after_prefix.strip_suffix(&suffix));
+                        if let Some(fp) = frame_part {
+                            if is_frame_token(fp) && seen.insert(ep.clone()) {
+                                targets.push(ep);
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            let cand = std::path::PathBuf::from(pat);
+            if cand.is_file() && seen.insert(cand.clone()) {
+                targets.push(cand);
+            }
+        }
+    }
+    (targets, used_mode)
+}
+
+fn is_lock_error(err: &std::io::Error) -> bool {
+    err.kind() == std::io::ErrorKind::PermissionDenied || err.raw_os_error() == Some(32)
+}
+
+/// Remove old output files before a full re-render; fails fast if any file is locked by another process.
+pub fn clean_job_outputs(
+    outputs: &[(String, String)],
+    mode: &str,
+    network_prefixes: &str,
+) -> Result<CleanOutputReport, String> {
+    let started = std::time::Instant::now();
+    let (targets, mode_used) = collect_clean_targets(outputs, mode);
+    if targets.is_empty() {
+        return Ok(CleanOutputReport {
+            files_removed: 0,
+            bytes_freed: 0,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+            mode_used,
+        });
+    }
+    let any_net = outputs.iter().any(|(_, p)| is_network_output_path(p, network_prefixes));
+    let mut files_removed = 0usize;
+    let mut bytes_freed = 0u64;
+
+    let del_one = |p: &std::path::PathBuf| -> Result<u64, String> {
+        let sz = fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+        match fs::remove_file(p) {
+            Ok(()) => Ok(sz),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+            Err(e) if is_lock_error(&e) => {
+                Err(format!("Output file is locked by another process (OpenRV/Explorer): {}", p.display()))
+            }
+            Err(e) => Err(format!("Failed to delete {}: {e}", p.display())),
+        }
+    };
+
+    if any_net {
+        for p in &targets {
+            bytes_freed += del_one(p)?;
+            files_removed += 1;
+        }
+    } else {
+        let results: Vec<Result<u64, String>> = targets.par_iter().map(del_one).collect();
+        for r in results {
+            bytes_freed += r?;
+            files_removed += 1;
+        }
+    }
+
+    Ok(CleanOutputReport {
+        files_removed,
+        bytes_freed,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+        mode_used,
+    })
+}
+
+/// Fail-fast lock check for existing movie outputs (even when pre-clean is disabled).
+pub fn check_output_file_not_locked(outputs: &[(String, String)]) -> Result<(), String> {
+    for (_, raw_pat) in outputs {
+        let pat = raw_pat.trim();
+        if !is_movie_output_path(pat) {
+            continue;
+        }
+        let p = Path::new(pat);
+        if p.is_file() {
+            if let Err(e) = fs::OpenOptions::new().write(true).open(p) {
+                if is_lock_error(&e) {
+                    return Err(format!("Output file is locked by another process (OpenRV/Explorer): {}", p.display()));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Rewrite network sequence output paths inside a snapshot `.nk` string to a local SSD stage directory.
+/// Returns `(rewritten_nk_text, Vec<(staged_pattern, real_nas_pattern)>)`.
+pub fn rewrite_nk_outputs_to_stage(
+    nk_text: &str,
+    outputs: &[(String, String)],
+    stage_dir: &Path,
+    network_prefixes: &str,
+) -> (String, Vec<(String, String)>) {
+    let mut text = nk_text.to_string();
+    let mut mappings = Vec::new();
+    let stage_norm = stage_dir.to_string_lossy().replace('\\', "/");
+    for (_, real_pat) in outputs {
+        let rp = real_pat.trim();
+        if rp.is_empty() || is_movie_output_path(rp) || !is_network_output_path(rp, network_prefixes) {
+            continue;
+        }
+        let Some(fname) = Path::new(rp).file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let staged_pat = format!("{}/{}", stage_norm.trim_end_matches('/'), fname);
+        let rp_norm = rp.replace('\\', "/");
+        if text.contains(&rp_norm) {
+            text = text.replace(&rp_norm, &staged_pat);
+            mappings.push((staged_pat, rp_norm));
+        } else if text.contains(rp) {
+            text = text.replace(rp, &staged_pat);
+            mappings.push((staged_pat, rp.to_string()));
+        }
+    }
+    (text, mappings)
+}
+
+/// Check free space on the output drive before starting a render job.
+pub fn check_disk_space_for_job(
+    output_path: &str,
+    remaining_frames: usize,
+    is_movie: bool,
+    avg_frame_bytes_hint: Option<u64>,
+) -> DiskSpaceCheck {
+    let estimated = if is_movie {
+        150 * 1024 * 1024u64
+    } else {
+        avg_frame_bytes_hint.unwrap_or(20 * 1024 * 1024u64) * (remaining_frames.max(1) as u64)
+    };
+    let min_needed = ((estimated as f64) * 1.15) as u64;
+    let min_needed = min_needed.max(5 * 1024 * 1024 * 1024u64);
+
+    let norm_out = output_path.replace('\\', "/").to_ascii_lowercase();
+    let disks = sysinfo::Disks::new_with_refreshed_list();
+    let mut best: Option<(usize, String, u64)> = None;
+    for d in &disks {
+        let mnt = d.mount_point().to_string_lossy().replace('\\', "/");
+        let mnt_low = mnt.to_ascii_lowercase();
+        if !mnt_low.is_empty() && norm_out.starts_with(&mnt_low) {
+            let len = mnt_low.len();
+            if best.as_ref().map(|b| len > b.0).unwrap_or(true) {
+                best = Some((len, mnt, d.available_space()));
+            }
+        }
+    }
+    let Some((_, mount, free_bytes)) = best else {
+        return DiskSpaceCheck {
+            ok: true,
+            free_bytes: 0,
+            required_bytes: min_needed,
+            mount: String::new(),
+            warning: String::new(),
+        };
+    };
+    if free_bytes < min_needed {
+        let free_gb = free_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
+        let need_gb = min_needed as f64 / (1024.0 * 1024.0 * 1024.0);
+        DiskSpaceCheck {
+            ok: false,
+            free_bytes,
+            required_bytes: min_needed,
+            mount: mount.clone(),
+            warning: format!("Low disk space on {mount}: {free_gb:.2} GB free, need ~{need_gb:.2} GB"),
+        }
+    } else {
+        DiskSpaceCheck {
+            ok: true,
+            free_bytes,
+            required_bytes: min_needed,
+            mount,
+            warning: String::new(),
+        }
+    }
+}
+
+/// Detect 0-byte, suspiciously tiny (<15% median size), or unreadable EXR frames for auto-heal.
+pub fn detect_bad_exr_frames(job: &RenderJobState) -> Vec<i64> {
+    if job.is_movie() {
+        return Vec::new();
+    }
+    let mut sizes: Vec<(i64, u64, String)> = Vec::new();
+    for (&f, rec) in &job.frames {
+        let p = Path::new(&rec.output_path);
+        let is_exr = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("exr"))
+            .unwrap_or(false);
+        if !is_exr {
+            continue;
+        }
+        let sz = fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+        sizes.push((f, sz, rec.output_path.clone()));
+    }
+    if sizes.is_empty() {
+        return Vec::new();
+    }
+    let mut nonzero: Vec<u64> = sizes.iter().map(|s| s.1).filter(|&b| b > 0).collect();
+    let median = if nonzero.len() >= 3 {
+        nonzero.sort_unstable();
+        nonzero[nonzero.len() / 2]
+    } else {
+        0
+    };
+    let min_ok = if median > 0 { median * 15 / 100 } else { 0 };
+
+    let bad: Vec<i64> = sizes
+        .par_iter()
+        .filter_map(|(f, sz, path_str)| {
+            if *sz == 0 || (min_ok > 0 && *sz < min_ok) {
+                return Some(*f);
+            }
+            if decode_exr_planar(Path::new(path_str), 64).is_err() {
+                return Some(*f);
+            }
+            None
+        })
+        .collect();
+    let mut sorted = bad;
+    sorted.sort_unstable();
+    sorted
+}
+
 /// Strict end-of-job state evaluation so incomplete/failed movie or sequence renders never show `Done`.
 pub fn resolve_final_job_state(
     stopped: bool,
@@ -1730,6 +2103,7 @@ mod tests {
             format_info: String::new(),
             fps: 24.0,
             error: String::new(),
+            bottleneck_tag: String::new(),
         }
     }
 
@@ -1843,5 +2217,91 @@ mod tests {
             clean_worker_log_line("Writing E:/out/shot.0018.exr took 0.79 seconds").as_deref(),
             Some("Writing E:/out/shot.0018.exr took 0.79 seconds")
         );
+    }
+
+    #[test]
+    fn clean_outputs_pattern_deletes_matching_and_stale_frames_only() {
+        let dir = std::env::temp_dir().join(format!("rp_clean_pat_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let f1 = dir.join("shot_v01.0001.exr");
+        let f2 = dir.join("shot_v01.0025.exr"); // stale out-of-range
+        let ftmp = dir.join("shot_v01.0002.exr.tmp");
+        let other = dir.join("other_shot.0001.exr");
+        fs::write(&f1, b"1234").unwrap();
+        fs::write(&f2, b"5678").unwrap();
+        fs::write(&ftmp, b"99").unwrap();
+        fs::write(&other, b"keep").unwrap();
+
+        let pat = dir.join("shot_v01.####.exr").to_string_lossy().to_string();
+        let rep = clean_job_outputs(&[("W1".into(), pat)], "pattern", "").unwrap();
+        assert_eq!(rep.files_removed, 3);
+        assert_eq!(rep.bytes_freed, 10);
+        assert_eq!(rep.mode_used, "pattern");
+        assert!(!f1.exists() && !f2.exists() && !ftmp.exists());
+        assert!(other.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clean_outputs_dedicated_folder_guard_falls_back_on_shared_dir() {
+        let dir = std::env::temp_dir().join(format!("rp_clean_shared_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let f1 = dir.join("shot_v01.0001.exr");
+        let other = dir.join("other_shot.0001.exr");
+        fs::write(&f1, b"1234").unwrap();
+        fs::write(&other, b"keep").unwrap();
+
+        let pat = dir.join("shot_v01.####.exr").to_string_lossy().to_string();
+        let rep = clean_job_outputs(&[("W1".into(), pat)], "folder_if_dedicated", "").unwrap();
+        assert_eq!(rep.mode_used, "pattern");
+        assert!(!f1.exists());
+        assert!(other.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rewrite_nk_outputs_to_stage_preserves_original_and_maps_patterns() {
+        let nk = "Write {\n name W1\n file \"Y:/proj/SC01/shot_v01.####.exr\"\n}\n";
+        let stage = Path::new("E:/cache/_stage/job1");
+        let outputs = vec![("W1".to_string(), "Y:/proj/SC01/shot_v01.####.exr".to_string())];
+        let (rewritten, mappings) = rewrite_nk_outputs_to_stage(nk, &outputs, stage, "Y:,W:");
+        assert!(rewritten.contains("E:/cache/_stage/job1/shot_v01.####.exr"));
+        assert!(!rewritten.contains("Y:/proj/SC01/shot_v01.####.exr"));
+        assert_eq!(mappings.len(), 1);
+        assert_eq!(mappings[0].1, "Y:/proj/SC01/shot_v01.####.exr");
+    }
+
+    #[test]
+    fn detect_bad_exr_frames_flags_tiny_and_zero_byte_files() {
+        let dir = std::env::temp_dir().join(format!("rp_heal_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut job = mk_job("heal1", RenderState::Done, None);
+        for f in 1..=5 {
+            let p = dir.join(format!("s.{f:04}.exr"));
+            if f == 2 {
+                fs::write(&p, b"").unwrap(); // 0 byte
+            } else if f == 4 {
+                fs::write(&p, b"tiny").unwrap(); // tiny (<15% median)
+            } else {
+                fs::write(&p, vec![0u8; 4096]).unwrap(); // fake payload (decode fails too)
+            }
+            job.frames.insert(
+                f,
+                FrameRecord {
+                    frame: f,
+                    state: "done".into(),
+                    chunk: "C01".into(),
+                    worker: "W01".into(),
+                    secs: Some(0.5),
+                    size_bytes: fs::metadata(&p).unwrap().len(),
+                    output_path: p.to_string_lossy().into(),
+                    check_frames: "ok".into(),
+                    check_pixels: "—".into(),
+                },
+            );
+        }
+        let bad = detect_bad_exr_frames(&job);
+        assert!(bad.contains(&2) && bad.contains(&4));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

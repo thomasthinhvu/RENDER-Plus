@@ -178,11 +178,22 @@ pub struct Settings {
     pub skip_on_fail: bool,
     #[serde(default = "d3")]
     pub consecutive_fail_limit: u32,
+    #[serde(default = "t")]
+    pub clean_output_on_rerender: bool,
+    #[serde(default = "s_pattern")]
+    pub clean_output_mode: String,
+    #[serde(default = "t")]
+    pub nas_staging_enabled: bool,
+    #[serde(default = "t")]
+    pub disk_space_guard: bool,
+    #[serde(default = "t")]
+    pub auto_heal_bad_frames: bool,
     /// Every key this build does not know yet: preserved verbatim.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
 
+fn s_pattern() -> String { "pattern".into() }
 fn s_output() -> String { "left-output".into() }
 fn s_workers() -> String { "rtop-workers".into() }
 fn s_system() -> String { "rbot-system".into() }

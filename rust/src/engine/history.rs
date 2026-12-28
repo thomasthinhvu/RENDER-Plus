@@ -15,6 +15,37 @@ pub struct RenderHistoryEntry {
     pub avg_spf: f64,
     pub frames: usize,
     pub recorded_at: String,
+    #[serde(default)]
+    pub avg_frame_bytes: u64,
+    #[serde(default)]
+    pub gpu_avg_pct: f32,
+    #[serde(default)]
+    pub vram_peak_pct: f32,
+    #[serde(default)]
+    pub bottleneck_tag: String,
+}
+
+/// Classify dominant render bottleneck from telemetry samples.
+pub fn classify_bottleneck(gpu_avg_pct: f32, vram_peak_pct: f32, is_network_output: bool, avg_spf: f64) -> String {
+    if vram_peak_pct >= 88.0 {
+        "VRAM-bound".into()
+    } else if gpu_avg_pct >= 85.0 {
+        "GPU-bound".into()
+    } else if is_network_output && gpu_avg_pct < 45.0 && avg_spf > 1.5 {
+        "NAS I/O-bound".into()
+    } else {
+        "Optimal".into()
+    }
+}
+
+/// Compute average frame size in bytes from recent history entries that recorded it.
+pub fn average_frame_bytes(rows: &[RenderHistoryEntry]) -> Option<u64> {
+    let valid: Vec<u64> = rows.iter().map(|r| r.avg_frame_bytes).filter(|&b| b > 0).collect();
+    if valid.is_empty() {
+        None
+    } else {
+        Some(valid.iter().sum::<u64>() / valid.len() as u64)
+    }
 }
 
 pub fn history_file() -> PathBuf {
@@ -70,6 +101,10 @@ mod tests {
                 avg_spf: 2.0,
                 frames: 50,
                 recorded_at: "2026-12-27T00:00:00Z".into(),
+                avg_frame_bytes: 20_000_000,
+                gpu_avg_pct: 90.0,
+                vram_peak_pct: 70.0,
+                bottleneck_tag: "GPU-bound".into(),
             },
             RenderHistoryEntry {
                 shot: "SC01_020".into(),
@@ -79,10 +114,23 @@ mod tests {
                 avg_spf: 4.0,
                 frames: 50,
                 recorded_at: "2026-12-27T00:05:00Z".into(),
+                avg_frame_bytes: 40_000_000,
+                gpu_avg_pct: 30.0,
+                vram_peak_pct: 50.0,
+                bottleneck_tag: "NAS I/O-bound".into(),
             },
         ];
         assert!((average_spf(&rows, 1.0) - 3.0).abs() < 1e-6);
         assert!((estimate_batch_eta_secs(100, &rows, 1.0) - 300.0).abs() < 1e-6);
         assert!((estimate_batch_eta_secs(10, &[], 1.5) - 15.0).abs() < 1e-6);
+        assert_eq!(average_frame_bytes(&rows), Some(30_000_000));
+    }
+
+    #[test]
+    fn classify_bottleneck_returns_expected_tags() {
+        assert_eq!(classify_bottleneck(60.0, 92.0, false, 2.0), "VRAM-bound");
+        assert_eq!(classify_bottleneck(89.0, 50.0, false, 2.0), "GPU-bound");
+        assert_eq!(classify_bottleneck(25.0, 40.0, true, 3.0), "NAS I/O-bound");
+        assert_eq!(classify_bottleneck(60.0, 50.0, false, 0.8), "Optimal");
     }
 }

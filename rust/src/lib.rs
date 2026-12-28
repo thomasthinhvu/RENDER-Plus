@@ -524,6 +524,7 @@ async fn add_job_from_script(
         format_info: parsed.as_ref().map(|p| p.format.clone()).unwrap_or_default(),
         fps: parsed.as_ref().map(|p| p.fps).unwrap_or(24.0),
         error: String::new(),
+        bottleneck_tag: String::new(),
     };
     RenderManager::init_frames_and_chunks(&mut job);
     if job.frames_total > 0 && job.frames_done == job.frames_total {
@@ -587,16 +588,114 @@ fn spawn_job_execution(
 
         let stopped = stop_flag.load(Ordering::Relaxed);
         if !stopped {
+            // Auto-Heal 1 pass for corrupt / suspiciously tiny EXR frames before Done/Kitsu.
+            if settings.auto_heal_bad_frames {
+                let heal_info = mgr.jobs.lock().ok().and_then(|list| {
+                    let j = list.iter().find(|x| x.id == jid)?;
+                    if j.state != RenderState::Done || j.is_movie() {
+                        return None;
+                    }
+                    let bad = engine::scheduler::detect_bad_exr_frames(j);
+                    if !bad.is_empty() && bad.len() <= 25 {
+                        Some(bad)
+                    } else {
+                        None
+                    }
+                });
+                if let Some(bad_frames) = heal_info {
+                    if let Ok(mut list) = mgr.jobs.lock() {
+                        if let Some(j) = list.iter_mut().find(|x| x.id == jid) {
+                            j.logs.push(format!(
+                                "[Auto-Heal] Detected {} corrupt/tiny EXR frame(s): {:?} — re-rendering 1 pass",
+                                bad_frames.len(),
+                                bad_frames
+                            ));
+                            for &f in &bad_frames {
+                                if let Some(fr) = j.frames.get_mut(&f) {
+                                    let _ = fs::remove_file(&fr.output_path);
+                                    fr.state = "queued".into();
+                                    fr.size_bytes = 0;
+                                }
+                            }
+                            j.frames_done = j.frames.values().filter(|r| r.state == "done" || r.state == "skipped").count();
+                            j.chunks = RenderManager::build_chunks_for_job(j, &bad_frames, j.chunk_size.max(bad_frames.len()));
+                            j.state = RenderState::Rendering;
+                        }
+                    }
+                    mgr.save_queue();
+                    emit_jobs_snapshot(&app, &mgr);
+                    let mgr_h = Arc::clone(&mgr);
+                    let th_h = Arc::clone(&th);
+                    let app_h = app.clone();
+                    run_job_workers(
+                        jid.clone(),
+                        settings.clone(),
+                        Arc::clone(&mgr),
+                        Arc::clone(&gpu_shared),
+                        stop_flag.clone(),
+                        Arc::new(AtomicBool::new(false)),
+                        Arc::new(move || {
+                            if th_h.allow("render-state", DEFAULT_INTERVAL) {
+                                emit_jobs_snapshot(&app_h, &mgr_h);
+                            }
+                        }),
+                        Arc::new(|_| {}),
+                    );
+                    if let Ok(mut list) = mgr.jobs.lock() {
+                        if let Some(j) = list.iter_mut().find(|x| x.id == jid) {
+                            let still_bad = engine::scheduler::detect_bad_exr_frames(j);
+                            if !still_bad.is_empty() {
+                                j.state = RenderState::Failed;
+                                j.error = format!("Auto-heal failed for EXR frame(s): {:?}", still_bad);
+                                j.logs.push(format!("ERROR: {}", j.error));
+                            } else {
+                                j.logs.push("[Auto-Heal] All bad EXR frame(s) recovered.".into());
+                            }
+                        }
+                    }
+                    mgr.save_queue();
+                    emit_jobs_snapshot(&app, &mgr);
+                }
+            }
+
+            // Record bottleneck telemetry & history on completion.
+            let gpu_snap = gpu_shared.lock().ok().map(|g| (g.gpu_pct as f32, g.vram_used_mb as f64 / 1024.0, g.vram_pct as f32));
             let (is_done, script_p, out_p) = {
-                mgr.jobs
-                    .lock()
-                    .ok()
-                    .and_then(|list| list.iter().find(|x| x.id == jid).cloned())
-                    .map(|j| {
+                let mut res = (false, String::new(), String::new());
+                if let Ok(mut list) = mgr.jobs.lock() {
+                    if let Some(j) = list.iter_mut().find(|x| x.id == jid) {
                         let out = j.outputs.first().map(|(_, p)| p.clone()).unwrap_or_default();
-                        (j.state == RenderState::Done, j.script, out)
-                    })
-                    .unwrap_or((false, String::new(), String::new()))
+                        let done = j.state == RenderState::Done;
+                        if done && j.frames_total > 0 {
+                            let elapsed = match (j.started_at, j.ended_at) {
+                                (Some(s), Some(e)) if e > s => e - s,
+                                _ => 0.0,
+                            };
+                            let avg_spf = if elapsed > 0.0 { elapsed / j.frames_total as f64 } else { 0.0 };
+                            let (gpu_pct, vram_used_gb, vram_pct) = gpu_snap.unwrap_or((0.0, 0.0, 0.0));
+                            let is_net = engine::scheduler::is_network_output_path(&out, &settings.network_mount_prefixes);
+                            let tag = engine::history::classify_bottleneck(gpu_pct, vram_pct, is_net, avg_spf);
+                            j.bottleneck_tag = tag.clone();
+                            let total_bytes: u64 = j.frames.values().map(|f| f.size_bytes).sum();
+                            let avg_fb = total_bytes / (j.frames_total.max(1) as u64);
+                            engine::history::record_history_entry(engine::history::RenderHistoryEntry {
+                                shot: j.name.clone(),
+                                nuke_major: 13,
+                                workers: j.workers_target,
+                                peak_vram_gb: vram_used_gb,
+                                avg_spf,
+                                frames: j.frames_total,
+                                recorded_at: chrono::Utc::now().to_rfc3339(),
+                                avg_frame_bytes: avg_fb,
+                                gpu_avg_pct: gpu_pct,
+                                vram_peak_pct: vram_pct,
+                                bottleneck_tag: tag,
+                            });
+                        }
+                        res = (done, j.script.clone(), out);
+                    }
+                }
+                res
             };
             // 1. Async Background Check Frames + Pixel QC (never blocks next shot!)
             if is_done && (settings.check_frames || settings.check_pixels) {
@@ -780,6 +879,7 @@ async fn start_render_jobs(
         settings.max_renders.max(1) as usize
     };
     let mut jobs_to_run = Vec::new();
+    let mut precheck_jobs: Vec<(String, Vec<(String, String)>, bool, bool, usize)> = Vec::new();
     {
         let mut jobs = state.manager.jobs.lock().map_err(|e| e.to_string())?;
         let running_cnt = jobs
@@ -812,6 +912,71 @@ async fn start_render_jobs(
                         }
                     }
                     let rerender_all = all_frames_again || j.state == RenderState::Done || j.is_movie();
+                    let rem_est = if rerender_all {
+                        j.frames_total.max(1)
+                    } else {
+                        j.frames
+                            .values()
+                            .filter(|r| r.state == "queued" || r.state == "failed")
+                            .count()
+                            .max(1)
+                    };
+                    j.state = RenderState::Starting;
+                    if rerender_all && settings.clean_output_on_rerender {
+                        j.logs.push("[Clean] Checking & cleaning old output files...".into());
+                    }
+                    precheck_jobs.push((j.id.clone(), j.outputs.clone(), rerender_all, j.is_movie(), rem_est));
+                    slots -= 1;
+                } else {
+                    j.state = RenderState::Waiting;
+                }
+            }
+        }
+    }
+    emit_jobs_snapshot(&app, &state.manager);
+
+    // Run async pre-flight cleanup, movie lock check, and disk space guard outside the jobs mutex.
+    let avg_fb_hint = engine::history::average_frame_bytes(&engine::history::load_history());
+    for (jid, outputs, rerender_all, is_mov, rem_est) in precheck_jobs {
+        let mode = settings.clean_output_mode.clone();
+        let net_prefixes = settings.network_mount_prefixes.clone();
+        let do_clean = rerender_all && settings.clean_output_on_rerender;
+        let do_disk_guard = settings.disk_space_guard;
+        let pre_res = tokio::task::spawn_blocking(move || -> Result<Option<engine::scheduler::CleanOutputReport>, String> {
+            let clean_rep = if do_clean {
+                Some(engine::scheduler::clean_job_outputs(&outputs, &mode, &net_prefixes)?)
+            } else {
+                engine::scheduler::check_output_file_not_locked(&outputs)?;
+                None
+            };
+            if do_disk_guard {
+                if let Some((_, first_out)) = outputs.first() {
+                    let dc = engine::scheduler::check_disk_space_for_job(first_out, rem_est, is_mov, avg_fb_hint);
+                    if !dc.ok {
+                        return Err(dc.warning);
+                    }
+                }
+            }
+            Ok(clean_rep)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+
+        let mut jobs = state.manager.jobs.lock().map_err(|e| e.to_string())?;
+        if let Some(j) = jobs.iter_mut().find(|x| x.id == jid) {
+            match pre_res {
+                Ok(clean_rep) => {
+                    if let Some(rep) = clean_rep {
+                        if rep.files_removed > 0 {
+                            j.logs.push(format!(
+                                "[Clean] Removed {} old file(s) ({:.2} MB) in {:.2}s [{}]",
+                                rep.files_removed,
+                                rep.bytes_freed as f64 / (1024.0 * 1024.0),
+                                rep.elapsed_ms as f64 / 1000.0,
+                                rep.mode_used
+                            ));
+                        }
+                    }
                     RenderManager::scan_disk_frames(j, rerender_all);
                     let rem: Vec<i64> = j
                         .frames
@@ -821,6 +986,7 @@ async fn start_render_jobs(
                         .collect();
                     j.chunks = RenderManager::build_chunks_for_job(j, &rem, j.chunk_size);
                     j.workers.clear();
+                    j.bottleneck_tag.clear();
                     j.state = RenderState::Rendering;
                     j.started_at = Some(
                         std::time::SystemTime::now()
@@ -830,9 +996,11 @@ async fn start_render_jobs(
                     );
                     j.ended_at = None;
                     jobs_to_run.push(j.id.clone());
-                    slots -= 1;
-                } else {
-                    j.state = RenderState::Waiting;
+                }
+                Err(err_msg) => {
+                    j.state = RenderState::Failed;
+                    j.error = err_msg.clone();
+                    j.logs.push(format!("ERROR: {err_msg}"));
                 }
             }
         }

@@ -53,6 +53,11 @@ function collectSettingsFromDom() {
     use_gpu: $("setUseGpu").checked,
     adaptive_vram_guard: $("setAdaptiveVram") ? $("setAdaptiveVram").checked : true,
     vram_guard_pct: Number(($("setVramGuardPct") && $("setVramGuardPct").value) || 85),
+    clean_output_on_rerender: $("setCleanOnRerender") ? $("setCleanOnRerender").checked : true,
+    clean_output_mode: $("setCleanMode") ? $("setCleanMode").value : "pattern",
+    nas_staging_enabled: $("setNasStaging") ? $("setNasStaging").checked : true,
+    disk_space_guard: $("setDiskSpaceGuard") ? $("setDiskSpaceGuard").checked : true,
+    auto_heal_bad_frames: $("setAutoHealFrames") ? $("setAutoHealFrames").checked : true,
     fresh_after_chunk: $("setFreshChunk").value,
     reload_after: $("setReloadAfter").value, reload_ram: Number($("setReloadRam").value || 95),
     reload_vram: Number($("setReloadVram").value || 95), reload_hold: Number($("setReloadHold").value || 10),
@@ -1125,6 +1130,11 @@ async function init() {
   $("setUseGpu").checked = s.use_gpu !== false;
   if ($("setAdaptiveVram")) $("setAdaptiveVram").checked = s.adaptive_vram_guard !== false;
   if ($("setVramGuardPct")) $("setVramGuardPct").value = s.vram_guard_pct || 85;
+  if ($("setCleanOnRerender")) $("setCleanOnRerender").checked = s.clean_output_on_rerender !== false;
+  if ($("setCleanMode")) $("setCleanMode").value = s.clean_output_mode || "pattern";
+  if ($("setNasStaging")) $("setNasStaging").checked = s.nas_staging_enabled !== false;
+  if ($("setDiskSpaceGuard")) $("setDiskSpaceGuard").checked = s.disk_space_guard !== false;
+  if ($("setAutoHealFrames")) $("setAutoHealFrames").checked = s.auto_heal_bad_frames !== false;
   $("setFreshChunk").value = s.fresh_after_chunk || "short";
   $("setReloadAfter").value = s.reload_after || "frame";
   $("setReloadRam").value = s.reload_ram || 95;
@@ -1416,7 +1426,8 @@ async function init() {
   // Render controls
   $("btnRender").onclick = () => {
     const ids = state.selectedIds.size ? [...state.selectedIds] : (activeJob() ? [activeJob().id] : []);
-    invoke("start_render_jobs", { ids, allFramesAgain: false });
+    const hasDone = state.jobs.some((j) => ids.includes(j.id) && j.state === "done");
+    invoke("start_render_jobs", { ids, allFramesAgain: hasDone });
   };
   $("btnPause").onclick = () => invoke("pause_render_jobs", { ids: state.jobs.filter((j) => j.state === "rendering" || j.state === "paused").map((j) => j.id) });
   $("btnStop").onclick = () => invoke("stop_render_jobs", { ids: state.jobs.filter((j) => ["rendering", "paused", "waiting", "starting", "finishing"].includes(j.state)).map((j) => j.id) });
